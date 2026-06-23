@@ -10,15 +10,13 @@ Started: 2026-06-20
 
 ## Active Goal
 
-Create the initial application foundation:
+Continue Phase 1, Milestone 1:
 
-- monorepo structure
-- Spring Boot API skeleton
-- database migration baseline
-- local Postgres/PostGIS environment
-- React web dashboard shell
-- Expo mobile app shell
-- basic verification commands
+- complete rider and operator profile APIs
+- add rider vehicle management
+- add operator capabilities and readiness checks
+- add admin operator approval with audit events
+- connect the web and mobile login/registration flows
 
 ## Progress Log
 
@@ -31,6 +29,21 @@ Create the initial application foundation:
   - Node 22
   - npm 10
 - Started application scaffolding.
+
+### 2026-06-23
+
+- Added the backend authentication foundation:
+  - rider and operator self-service registration
+  - BCrypt password hashing
+  - login with normalized case-insensitive email lookup
+  - signed 15-minute JWT access tokens with role claims
+  - persisted 30-day opaque refresh tokens
+  - refresh-token rotation, reuse rejection, and row locking for concurrent refresh attempts
+  - stateless bearer-token security for protected API routes
+- Added JPA mappings and repositories for users, roles, riders, operators, and refresh tokens.
+- Added Flyway migration `V2__refresh_tokens.sql`.
+- Added stable validation and authentication error responses.
+- Added backend integration coverage for registration, login, JWT authorization, refresh rotation, duplicate email, invalid credentials, and incomplete operator registration.
 
 ## Implementation Checklist
 
@@ -45,6 +58,22 @@ Create the initial application foundation:
 - [x] Add root developer commands.
 - [x] Run backend tests/build.
 - [x] Run frontend install/build checks if dependencies are available.
+
+### Phase 1, Milestone 1
+
+- [x] Add rider and operator registration.
+- [x] Add email/password login.
+- [x] Add JWT access tokens and role claims.
+- [x] Add persisted rotating refresh-token sessions.
+- [x] Protect non-public API routes with bearer authentication.
+- [x] Add auth integration tests.
+- [ ] Add logout and refresh-session revocation.
+- [ ] Add forgot/reset password flow.
+- [ ] Add rider profile and vehicle APIs.
+- [ ] Add operator profile, capability, and readiness APIs.
+- [ ] Add admin operator approval/rejection with audit events.
+- [ ] Add operator web registration/login/profile screens.
+- [ ] Add rider mobile registration/login/profile/vehicle screens.
 
 ## Verification Log
 
@@ -62,6 +91,16 @@ Create the initial application foundation:
 - `GET http://localhost:8080/v1/health` returned `UP`.
 - `GET http://localhost:8080/actuator/health` returned `UP`.
 - npm reported 10 moderate vulnerabilities from the generated dependency tree. These were not auto-fixed because `npm audit fix --force` may introduce breaking changes; review them before release hardening.
+
+### 2026-06-23
+
+- `mvn -f apps/api/pom.xml test` passed: 5 tests, 0 failures.
+- Flyway validated and migrated the local PostgreSQL 17/PostGIS database from schema version 1 to version 2.
+- Hibernate schema validation passed against PostgreSQL after aligning fixed-length refresh-token hash mappings.
+- The API started successfully with PostgreSQL at `http://localhost:8080/`.
+- A real `POST /v1/auth/register` rider request returned access and refresh tokens.
+- `GET http://localhost:8080/v1/health` returned `UP`.
+- The API process was stopped after verification; the local PostGIS container remains running on host port `55432`.
 
 ## Notes And Decisions
 

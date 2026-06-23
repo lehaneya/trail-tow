@@ -15,6 +15,13 @@ spring:
       hibernate:
         format_sql: true
 
+trailrescue:
+  auth:
+    issuer: ${TRAILRESCUE_AUTH_ISSUER:trailrescue-api}
+    jwt-secret: ${TRAILRESCUE_JWT_SECRET:local-development-secret-change-before-deploying}
+    access-token-ttl: ${TRAILRESCUE_ACCESS_TOKEN_TTL:PT15M}
+    refresh-token-ttl: ${TRAILRESCUE_REFRESH_TOKEN_TTL:P30D}
+
 server:
   port: ${PORT:8080}
 
@@ -27,4 +34,3 @@ management:
     health:
       probes:
         enabled: true
-

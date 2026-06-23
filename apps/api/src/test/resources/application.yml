@@ -10,5 +10,12 @@ spring:
     enabled: false
   jpa:
     hibernate:
-      ddl-auto: none
+      ddl-auto: create-drop
     open-in-view: false
+
+trailrescue:
+  auth:
+    issuer: trailrescue-api-test
+    jwt-secret: test-secret-must-have-at-least-32-bytes
+    access-token-ttl: PT15M
+    refresh-token-ttl: P30D
