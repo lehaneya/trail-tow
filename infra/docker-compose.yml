@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    container_name: trailrescue-postgres
+    environment:
+      POSTGRES_DB: trailrescue
+      POSTGRES_USER: trailrescue
+      POSTGRES_PASSWORD: trailrescue
+    ports:
+      - "55432:5432"
+    volumes:
+      - trailrescue-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trailrescue -d trailrescue"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  trailrescue-postgres-data:

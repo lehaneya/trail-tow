@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: trailrescue-api
+  datasource:
+    url: ${TRAILRESCUE_DB_URL:jdbc:postgresql://localhost:5432/trailrescue}
+    username: ${TRAILRESCUE_DB_USERNAME:trailrescue}
+    password: ${TRAILRESCUE_DB_PASSWORD:trailrescue}
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
