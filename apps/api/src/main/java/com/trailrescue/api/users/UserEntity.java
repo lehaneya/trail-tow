@@ -93,4 +93,15 @@ public class UserEntity {
 	public Set<UserRole> getRoles() {
 		return Set.copyOf(roles);
 	}
+
+	public void changePassword(String passwordHash, Instant updatedAt) {
+		this.passwordHash = passwordHash;
+		this.updatedAt = updatedAt;
+	}
+
+	public void updateProfile(String fullName, String phone, Instant updatedAt) {
+		this.fullName = fullName.trim();
+		this.phone = phone == null || phone.isBlank() ? null : phone.trim();
+		this.updatedAt = updatedAt;
+	}
 }

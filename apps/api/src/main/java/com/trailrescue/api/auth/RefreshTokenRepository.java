@@ -1,6 +1,7 @@
 package com.trailrescue.api.auth;
 
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.persistence.LockModeType;
@@ -15,4 +16,8 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select token from RefreshTokenEntity token join fetch token.user where token.tokenHash = :tokenHash")
 	Optional<RefreshTokenEntity> findForUpdateByTokenHash(@Param("tokenHash") String tokenHash);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select token from RefreshTokenEntity token where token.user.id = :userId and token.revokedAt is null")
+	List<RefreshTokenEntity> findActiveForUpdateByUserId(@Param("userId") UUID userId);
 }

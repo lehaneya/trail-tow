@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -27,6 +28,8 @@ import com.trailrescue.api.users.UserRepository;
 import com.trailrescue.api.users.UserRole;
 import com.trailrescue.api.users.UserStatus;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -40,12 +43,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService {
 
+	private static final Logger LOGGER = LoggerFactory.getLogger(AuthService.class);
 	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
 	private final UserRepository userRepository;
 	private final RiderRepository riderRepository;
 	private final OperatorRepository operatorRepository;
 	private final RefreshTokenRepository refreshTokenRepository;
+	private final PasswordResetTokenRepository passwordResetTokenRepository;
+	private final PasswordResetNotifier passwordResetNotifier;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtEncoder jwtEncoder;
 	private final AuthProperties properties;
@@ -53,11 +59,14 @@ public class AuthService {
 
 	public AuthService(UserRepository userRepository, RiderRepository riderRepository,
 			OperatorRepository operatorRepository, RefreshTokenRepository refreshTokenRepository,
+			PasswordResetTokenRepository passwordResetTokenRepository, PasswordResetNotifier passwordResetNotifier,
 			PasswordEncoder passwordEncoder, JwtEncoder jwtEncoder, AuthProperties properties) {
 		this.userRepository = userRepository;
 		this.riderRepository = riderRepository;
 		this.operatorRepository = operatorRepository;
 		this.refreshTokenRepository = refreshTokenRepository;
+		this.passwordResetTokenRepository = passwordResetTokenRepository;
+		this.passwordResetNotifier = passwordResetNotifier;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtEncoder = jwtEncoder;
 		this.properties = properties;
@@ -139,6 +148,52 @@ public class AuthService {
 		return issueSession(existing.getUser(), existing);
 	}
 
+	@Transactional
+	public void logout(String rawRefreshToken) {
+		refreshTokenRepository.findForUpdateByTokenHash(hashToken(rawRefreshToken))
+				.filter(token -> token.getRevokedAt() == null)
+				.ifPresent(token -> token.revoke(clock.instant(), null));
+	}
+
+	@Transactional
+	public void forgotPassword(String rawEmail) {
+		userRepository.findByEmailIgnoreCase(normalizeEmail(rawEmail))
+				.filter(user -> user.getStatus() == UserStatus.ACTIVE)
+				.ifPresent(user -> {
+					Instant now = clock.instant();
+					String rawToken = newRefreshToken();
+					PasswordResetTokenEntity token = passwordResetTokenRepository.save(new PasswordResetTokenEntity(
+							UUID.randomUUID(),
+							user,
+							hashToken(rawToken),
+							now.plus(Duration.ofHours(1)),
+							now));
+					try {
+						passwordResetNotifier.sendPasswordReset(user, rawToken);
+					}
+					catch (PasswordResetDeliveryException exception) {
+						passwordResetTokenRepository.delete(token);
+						LOGGER.error("Password reset email delivery failed for user {}.", user.getId(), exception);
+					}
+				});
+	}
+
+	@Transactional
+	public void resetPassword(String rawToken, String password) {
+		Instant now = clock.instant();
+		PasswordResetTokenEntity token = passwordResetTokenRepository.findForUpdateByTokenHash(hashToken(rawToken))
+				.orElseThrow(this::invalidPasswordResetToken);
+		if (token.getUsedAt() != null || !token.getExpiresAt().isAfter(now)
+				|| token.getUser().getStatus() != UserStatus.ACTIVE) {
+			throw invalidPasswordResetToken();
+		}
+
+		token.markUsed(now);
+		token.getUser().changePassword(passwordEncoder.encode(password), now);
+		refreshTokenRepository.findActiveForUpdateByUserId(token.getUser().getId())
+				.forEach(refreshToken -> refreshToken.revoke(now, null));
+	}
+
 	private AuthResponse issueSession(UserEntity user, RefreshTokenEntity tokenToRotate) {
 		Instant now = clock.instant();
 		Instant accessExpiry = now.plus(properties.accessTokenTtl());
@@ -188,6 +243,11 @@ public class AuthService {
 	private ApiException invalidRefreshToken() {
 		return new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN",
 				"Refresh token is invalid or expired.");
+	}
+
+	private ApiException invalidPasswordResetToken() {
+		return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PASSWORD_RESET_TOKEN",
+				"Password reset token is invalid or expired.");
 	}
 
 	private static String normalizeEmail(String email) {

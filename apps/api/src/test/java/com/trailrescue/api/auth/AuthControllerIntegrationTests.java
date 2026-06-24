@@ -10,16 +10,23 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+
+import com.trailrescue.api.users.UserEntity;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(AuthControllerIntegrationTests.PasswordResetTestConfiguration.class)
 class AuthControllerIntegrationTests {
 
 	@Autowired
@@ -27,6 +34,12 @@ class AuthControllerIntegrationTests {
 
 	@Autowired
 	private ObjectMapper objectMapper;
+
+	@Autowired
+	private CapturingPasswordResetNotifier passwordResetNotifier;
+
+	@Autowired
+	private PasswordResetTokenRepository passwordResetTokenRepository;
 
 	@Test
 	void riderCanRegisterLoginAndRotateRefreshToken() throws Exception {
@@ -98,6 +111,151 @@ class AuthControllerIntegrationTests {
 	}
 
 	@Test
+	void logoutRevokesRefreshTokenAndIsIdempotent() throws Exception {
+		String email = "logout-" + UUID.randomUUID() + "@example.com";
+		String registrationResponse = mockMvc.perform(post("/v1/auth/register")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "role": "RIDER",
+								  "email": "%s",
+								  "password": "correct horse battery staple",
+								  "fullName": "Jamie Rider"
+								}
+								""".formatted(email)))
+				.andExpect(status().isCreated())
+				.andReturn()
+				.getResponse()
+				.getContentAsString();
+
+		String refreshToken = objectMapper.readTree(registrationResponse).get("refreshToken").asText();
+		String body = objectMapper.writeValueAsString(new RefreshBody(refreshToken));
+
+		mockMvc.perform(post("/v1/auth/logout")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isNoContent());
+
+		mockMvc.perform(post("/v1/auth/refresh")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+
+		mockMvc.perform(post("/v1/auth/logout")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isNoContent());
+	}
+
+	@Test
+	void passwordResetIsOneTimeAndRevokesExistingSessions() throws Exception {
+		String email = "reset-" + UUID.randomUUID() + "@example.com";
+		String oldPassword = "correct horse battery staple";
+		String newPassword = "a different secure password";
+		String registrationResponse = mockMvc.perform(post("/v1/auth/register")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "role": "RIDER",
+								  "email": "%s",
+								  "password": "%s",
+								  "fullName": "Jamie Rider"
+								}
+								""".formatted(email, oldPassword)))
+				.andExpect(status().isCreated())
+				.andReturn()
+				.getResponse()
+				.getContentAsString();
+		String existingRefreshToken = objectMapper.readTree(registrationResponse).get("refreshToken").asText();
+
+		mockMvc.perform(post("/v1/auth/forgot-password")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s"}
+								""".formatted(email.toUpperCase())))
+				.andExpect(status().isNoContent());
+
+		String resetToken = passwordResetNotifier.tokenFor(email);
+		assertThat(resetToken).isNotBlank();
+
+		String resetBody = """
+				{
+				  "token": "%s",
+				  "password": "%s"
+				}
+				""".formatted(resetToken, newPassword);
+		mockMvc.perform(post("/v1/auth/reset-password")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(resetBody))
+				.andExpect(status().isNoContent());
+
+		mockMvc.perform(post("/v1/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"%s"}
+								""".formatted(email, oldPassword)))
+				.andExpect(status().isUnauthorized());
+
+		mockMvc.perform(post("/v1/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"%s"}
+								""".formatted(email, newPassword)))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(post("/v1/auth/refresh")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(new RefreshBody(existingRefreshToken))))
+				.andExpect(status().isUnauthorized());
+
+		mockMvc.perform(post("/v1/auth/reset-password")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(resetBody))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PASSWORD_RESET_TOKEN"));
+	}
+
+	@Test
+	void forgotPasswordDoesNotRevealUnknownAccounts() throws Exception {
+		mockMvc.perform(post("/v1/auth/forgot-password")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"missing-%s@example.com"}
+								""".formatted(UUID.randomUUID())))
+				.andExpect(status().isNoContent());
+	}
+
+	@Test
+	void forgotPasswordDoesNotRevealDeliveryFailuresAndRemovesUndeliveredToken() throws Exception {
+		String email = "delivery-failure-" + UUID.randomUUID() + "@example.com";
+		mockMvc.perform(post("/v1/auth/register")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "role": "RIDER",
+								  "email": "%s",
+								  "password": "correct horse battery staple",
+								  "fullName": "Jamie Rider"
+								}
+								""".formatted(email)))
+				.andExpect(status().isCreated());
+
+		long tokenCountBefore = passwordResetTokenRepository.count();
+		passwordResetNotifier.failNextDeliveryFor(email);
+
+		mockMvc.perform(post("/v1/auth/forgot-password")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s"}
+								""".formatted(email)))
+				.andExpect(status().isNoContent());
+
+		assertThat(passwordResetTokenRepository.count()).isEqualTo(tokenCountBefore);
+		assertThat(passwordResetNotifier.tokenFor(email)).isNull();
+	}
+
+	@Test
 	void duplicateEmailAndInvalidCredentialsReturnStableErrors() throws Exception {
 		String email = "duplicate-" + UUID.randomUUID() + "@example.com";
 		String registrationBody = """
@@ -149,5 +307,37 @@ class AuthControllerIntegrationTests {
 	}
 
 	private record RefreshBody(String refreshToken) {
+	}
+
+	@TestConfiguration
+	static class PasswordResetTestConfiguration {
+
+		@Bean
+		@Primary
+		CapturingPasswordResetNotifier capturingPasswordResetNotifier() {
+			return new CapturingPasswordResetNotifier();
+		}
+	}
+
+	static class CapturingPasswordResetNotifier implements PasswordResetNotifier {
+
+		private final java.util.Map<String, String> tokens = new java.util.concurrent.ConcurrentHashMap<>();
+		private final java.util.Set<String> failingEmails = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+		@Override
+		public void sendPasswordReset(UserEntity user, String rawToken) {
+			if (failingEmails.remove(user.getEmail())) {
+				throw new PasswordResetDeliveryException("Simulated delivery failure.");
+			}
+			tokens.put(user.getEmail(), rawToken);
+		}
+
+		String tokenFor(String email) {
+			return tokens.get(email);
+		}
+
+		void failNextDeliveryFor(String email) {
+			failingEmails.add(email);
+		}
 	}
 }

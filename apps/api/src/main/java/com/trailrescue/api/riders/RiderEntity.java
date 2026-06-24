@@ -45,4 +45,32 @@ public class RiderEntity {
 		this.createdAt = createdAt;
 		this.updatedAt = createdAt;
 	}
+
+	public UUID getId() {
+		return id;
+	}
+
+	public UserEntity getUser() {
+		return user;
+	}
+
+	public String getEmergencyContactName() {
+		return emergencyContactName;
+	}
+
+	public String getEmergencyContactPhone() {
+		return emergencyContactPhone;
+	}
+
+	public void updateProfile(String fullName, String phone, String emergencyContactName,
+			String emergencyContactPhone, Instant updatedAt) {
+		user.updateProfile(fullName, phone, updatedAt);
+		this.emergencyContactName = trimToNull(emergencyContactName);
+		this.emergencyContactPhone = trimToNull(emergencyContactPhone);
+		this.updatedAt = updatedAt;
+	}
+
+	private static String trimToNull(String value) {
+		return value == null || value.isBlank() ? null : value.trim();
+	}
 }

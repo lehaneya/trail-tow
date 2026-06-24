@@ -1,11 +1,15 @@
 package com.trailrescue.api.operators;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import com.trailrescue.api.users.UserEntity;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -14,6 +18,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "operators")
@@ -55,6 +62,22 @@ public class OperatorEntity {
 	@Column(name = "stripe_payouts_enabled", nullable = false)
 	private boolean stripePayoutsEnabled;
 
+	@ElementCollection(fetch = FetchType.EAGER)
+	@CollectionTable(name = "operator_capabilities", joinColumns = @JoinColumn(name = "operator_id"))
+	@Enumerated(EnumType.STRING)
+	@Column(name = "capability", nullable = false, columnDefinition = "text")
+	private Set<OperatorCapability> capabilities = new LinkedHashSet<>();
+
+	@Column(name = "max_recovery_distance_km")
+	private Integer maxRecoveryDistanceKmFromTrailhead;
+
+	@Column(name = "base_rate_cents_per_hour")
+	private Integer baseRateCentsPerHour;
+
+	@Column(length = 3, columnDefinition = "char(3)")
+	@JdbcTypeCode(SqlTypes.CHAR)
+	private String currency;
+
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
@@ -76,5 +99,94 @@ public class OperatorEntity {
 		this.availabilityStatus = AvailabilityStatus.OFFLINE;
 		this.createdAt = createdAt;
 		this.updatedAt = createdAt;
+	}
+
+	public UUID getId() {
+		return id;
+	}
+
+	public UserEntity getUser() {
+		return user;
+	}
+
+	public String getBusinessName() {
+		return businessName;
+	}
+
+	public String getContactName() {
+		return contactName;
+	}
+
+	public String getPhone() {
+		return phone;
+	}
+
+	public String getRegionCode() {
+		return regionCode;
+	}
+
+	public OperatorStatus getVerificationStatus() {
+		return verificationStatus;
+	}
+
+	public AvailabilityStatus getAvailabilityStatus() {
+		return availabilityStatus;
+	}
+
+	public boolean isStripeChargesEnabled() {
+		return stripeChargesEnabled;
+	}
+
+	public boolean isStripePayoutsEnabled() {
+		return stripePayoutsEnabled;
+	}
+
+	public Set<OperatorCapability> getCapabilities() {
+		return Set.copyOf(capabilities);
+	}
+
+	public Integer getMaxRecoveryDistanceKmFromTrailhead() {
+		return maxRecoveryDistanceKmFromTrailhead;
+	}
+
+	public Integer getBaseRateCentsPerHour() {
+		return baseRateCentsPerHour;
+	}
+
+	public String getCurrency() {
+		return currency;
+	}
+
+	public void updateProfile(String businessName, String contactName, String phone, String regionCode,
+			Instant updatedAt) {
+		this.businessName = businessName.trim();
+		this.contactName = contactName.trim();
+		this.phone = phone.trim();
+		this.regionCode = regionCode.trim();
+		this.user.updateProfile(contactName, phone, updatedAt);
+		this.updatedAt = updatedAt;
+	}
+
+	public void updateCapabilities(Set<OperatorCapability> capabilities, Integer maxRecoveryDistanceKmFromTrailhead,
+			Integer baseRateCentsPerHour, String currency, Instant updatedAt) {
+		this.capabilities.clear();
+		this.capabilities.addAll(capabilities);
+		this.maxRecoveryDistanceKmFromTrailhead = maxRecoveryDistanceKmFromTrailhead;
+		this.baseRateCentsPerHour = baseRateCentsPerHour;
+		this.currency = currency;
+		this.updatedAt = updatedAt;
+	}
+
+	public void updateAvailability(AvailabilityStatus availabilityStatus, Instant updatedAt) {
+		this.availabilityStatus = availabilityStatus;
+		this.updatedAt = updatedAt;
+	}
+
+	public void review(OperatorStatus verificationStatus, Instant updatedAt) {
+		this.verificationStatus = verificationStatus;
+		if (verificationStatus != OperatorStatus.APPROVED) {
+			this.availabilityStatus = AvailabilityStatus.OFFLINE;
+		}
+		this.updatedAt = updatedAt;
 	}
 }

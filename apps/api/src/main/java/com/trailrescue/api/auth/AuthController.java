@@ -44,6 +44,24 @@ public class AuthController {
 		return authService.refresh(request.refreshToken());
 	}
 
+	@PostMapping("/logout")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void logout(@Valid @RequestBody RefreshRequest request) {
+		authService.logout(request.refreshToken());
+	}
+
+	@PostMapping("/forgot-password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+		authService.forgotPassword(request.email());
+	}
+
+	@PostMapping("/reset-password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+		authService.resetPassword(request.token(), request.password());
+	}
+
 	public record RegisterRequest(
 			@NotNull UserRole role,
 			@NotBlank @Email @Size(max = 320) String email,
@@ -60,6 +78,14 @@ public class AuthController {
 	}
 
 	public record RefreshRequest(@NotBlank String refreshToken) {
+	}
+
+	public record ForgotPasswordRequest(@NotBlank @Email @Size(max = 320) String email) {
+	}
+
+	public record ResetPasswordRequest(
+			@NotBlank String token,
+			@NotBlank @Size(min = 12, max = 128) String password) {
 	}
 
 	public record AuthResponse(

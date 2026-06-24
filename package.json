@@ -11,9 +11,11 @@
     "api:test": "mvn -f apps/api/pom.xml test",
     "api:package": "mvn -f apps/api/pom.xml package",
     "web:dev": "npm --workspace apps/web run dev",
+    "web:lint": "npm --workspace apps/web run lint",
     "web:build": "npm --workspace apps/web run build",
     "mobile:start": "npm --workspace apps/mobile run start",
-    "mobile:web": "npm --workspace apps/mobile run web"
+    "mobile:web": "npm --workspace apps/mobile run web",
+    "mobile:typecheck": "npm --workspace apps/mobile exec tsc -- --noEmit",
+    "mobile:config": "npm --workspace apps/mobile exec expo config -- --type public"
   }
 }
-

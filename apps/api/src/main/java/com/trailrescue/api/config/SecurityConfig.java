@@ -40,8 +40,14 @@ public class SecurityConfig {
 								"/v1/health",
 								"/v1/auth/register",
 								"/v1/auth/login",
-								"/v1/auth/refresh")
+								"/v1/auth/refresh",
+								"/v1/auth/logout",
+								"/v1/auth/forgot-password",
+								"/v1/auth/reset-password")
 						.permitAll()
+						.requestMatchers("/v1/rider/**").hasRole("RIDER")
+						.requestMatchers("/v1/operator/**").hasRole("OPERATOR")
+						.requestMatchers("/v1/admin/**").hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(oauth2 -> oauth2
 						.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)))

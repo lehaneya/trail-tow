@@ -10,13 +10,11 @@ Started: 2026-06-20
 
 ## Active Goal
 
-Continue Phase 1, Milestone 1:
+Start Phase 1, Milestone 2:
 
-- complete rider and operator profile APIs
-- add rider vehicle management
-- add operator capabilities and readiness checks
-- add admin operator approval with audit events
-- connect the web and mobile login/registration flows
+- add app-origin rescue request creation and the job state machine
+- add operator service zones, capability matching, and candidate ranking
+- add dispatch offers with accept, decline, timeout, and escalation behavior
 
 ## Progress Log
 
@@ -44,6 +42,50 @@ Continue Phase 1, Milestone 1:
 - Added Flyway migration `V2__refresh_tokens.sql`.
 - Added stable validation and authentication error responses.
 - Added backend integration coverage for registration, login, JWT authorization, refresh rotation, duplicate email, invalid credentials, and incomplete operator registration.
+- Added logout with idempotent refresh-session revocation.
+- Added one-time, one-hour password-reset tokens:
+  - forgot-password responses do not disclose whether an account exists
+  - reset tokens are hashed at rest and cannot be reused
+  - a successful password reset revokes every active refresh session
+  - reset delivery is behind a notifier interface; production email delivery remains to be connected
+- Added rider profile and vehicle APIs:
+  - retrieve and update rider contact/emergency-contact details
+  - create, list, update, and delete rider vehicles
+  - role isolation prevents operators from accessing rider endpoints
+- Added operator profile, capability, and readiness APIs:
+  - business profile updates
+  - equipment/recovery capabilities, service distance, hourly rate, and currency
+  - explicit readiness requirements for profile, capabilities, admin approval, and payments
+  - operators cannot go online until every readiness requirement is met
+- Added admin operator review APIs:
+  - pending operator queue
+  - approval and rejection decisions
+  - rejection-reason validation
+  - append-only audit events recording the admin actor, decision, reason, and operator
+- Added Flyway migrations:
+  - `V3__password_reset_tokens.sql`
+  - `V4__operator_capability_details.sql`
+- Expanded backend integration coverage to 12 tests across authentication, rider profiles/vehicles, operator readiness, authorization boundaries, and audited admin approval.
+
+### 2026-06-24
+
+- Connected password-reset delivery to Postmark:
+  - production delivery is enabled through environment configuration
+  - local development retains the explicit logging notifier
+  - reset-link open and click tracking are disabled to avoid exposing reset tokens
+  - provider failures preserve account-enumeration protection and remove undelivered tokens
+- Connected the operator web portal:
+  - operator registration, login, logout, forgot-password, and reset-password screens
+  - persisted access/refresh session with automatic refresh-token rotation
+  - business profile and recovery capability setup forms
+  - readiness and approval status with guarded online/offline availability
+  - local Vite API proxy for browser-to-API development
+- Connected the rider mobile app:
+  - rider registration, login, logout, and forgot-password screens
+  - access and refresh tokens stored through Expo SecureStore
+  - automatic refresh-token rotation for authenticated API requests
+  - rider contact and emergency-contact profile setup
+  - vehicle create, list, edit, and delete screens
 
 ## Implementation Checklist
 
@@ -67,13 +109,24 @@ Continue Phase 1, Milestone 1:
 - [x] Add persisted rotating refresh-token sessions.
 - [x] Protect non-public API routes with bearer authentication.
 - [x] Add auth integration tests.
-- [ ] Add logout and refresh-session revocation.
-- [ ] Add forgot/reset password flow.
-- [ ] Add rider profile and vehicle APIs.
-- [ ] Add operator profile, capability, and readiness APIs.
-- [ ] Add admin operator approval/rejection with audit events.
-- [ ] Add operator web registration/login/profile screens.
-- [ ] Add rider mobile registration/login/profile/vehicle screens.
+- [x] Add logout and refresh-session revocation.
+- [x] Add forgot/reset password flow.
+- [x] Add rider profile and vehicle APIs.
+- [x] Add operator profile, capability, and readiness APIs.
+- [x] Add admin operator approval/rejection with audit events.
+- [x] Add operator web registration/login/profile screens.
+- [x] Add rider mobile registration/login/profile/vehicle screens.
+
+### Phase 1, Milestone 2
+
+- [ ] Add rescue request persistence and app-origin creation API.
+- [ ] Add the rescue job state machine and guarded transitions.
+- [ ] Add operator service zones and location data.
+- [ ] Add capability/service-zone candidate matching and ranking.
+- [ ] Add dispatch offers with accept, decline, and timeout behavior.
+- [ ] Add no-operator escalation records.
+- [ ] Add operator web offer and active-job screens.
+- [ ] Add rider mobile rescue-request and job-status screens.
 
 ## Verification Log
 
@@ -101,6 +154,23 @@ Continue Phase 1, Milestone 1:
 - A real `POST /v1/auth/register` rider request returned access and refresh tokens.
 - `GET http://localhost:8080/v1/health` returned `UP`.
 - The API process was stopped after verification; the local PostGIS container remains running on host port `55432`.
+- `mvn -f apps/api/pom.xml test` passed after the profile/admin additions: 12 tests, 0 failures.
+- Flyway validated all four migrations and migrated the local PostgreSQL 17/PostGIS schema from version 2 to version 4.
+- Hibernate schema validation passed against PostgreSQL after aligning the fixed-length operator currency mapping.
+- The API started successfully against PostgreSQL at `http://localhost:8080/`.
+- A real rider registration followed by authenticated `GET /v1/rider/profile` returned the persisted rider profile and an empty vehicle list.
+- The verification API process was configured with a timeout and stopped automatically; the local PostGIS container remains running on host port `55432`.
+
+### 2026-06-24
+
+- `mvn -f apps/api/pom.xml test` passed: 15 tests, 0 failures.
+- Postmark request construction, token-link tracking protection, API rejection handling, and non-disclosing delivery failures are covered by tests.
+- `npm --workspace apps/web run build` passed.
+- `npm --workspace apps/web run lint` passed.
+- `npm --workspace apps/mobile exec tsc -- --noEmit` passed.
+- `npx expo config --type public` resolved the Expo SDK 56 configuration and `expo-secure-store` plugin.
+- The Expo SecureStore package install completed, but Expo's automatic plugin step failed because its bundled CLI could not load `autoAddConfigPlugins.js`; the standard plugin entry was added manually and validated by `expo config`.
+- The web production build passed again after npm re-hoisted the workspace dependencies.
 
 ## Notes And Decisions
 
@@ -108,3 +178,4 @@ Continue Phase 1, Milestone 1:
 - Web operator/admin dashboard will live under `apps/web`.
 - Rider mobile app will live under `apps/mobile`.
 - Shared generated API client and design tokens can be added under `packages/` after the first OpenAPI contract exists in code.
+- Password-reset delivery uses the logging notifier by default for local development. Set `TRAILRESCUE_EMAIL_PROVIDER=postmark` and configure the Postmark variables in `.env.example` for production delivery.
