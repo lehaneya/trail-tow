@@ -42,18 +42,55 @@ export type OperatorProfile = {
     capabilitiesComplete: boolean
     approved: boolean
     paymentsReady: boolean
+    serviceZoneReady: boolean
+    locationReady: boolean
     readyToGoOnline: boolean
     missingRequirements: string[]
   }
 }
 
-type ApiErrorBody = {
+export type ApiErrorBody = {
   code?: string
   message?: string
 }
 
-const SESSION_KEY = 'trailrescue.operator.session'
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
+const SESSION_KEY = 'trailrescue.operator.session'
+
+function readStoredSession(): AuthSession | null {
+  try {
+    const value = localStorage.getItem(SESSION_KEY)
+    if (!value) return null
+    return JSON.parse(value) as AuthSession
+  } catch {
+    try {
+      localStorage.removeItem(SESSION_KEY)
+    } catch {
+      // Storage can be unavailable in restricted browser modes; fall back to memory only.
+    }
+    return null
+  }
+}
+
+function persistSession(session: AuthSession) {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+  } catch {
+    // The in-memory session remains usable for the current tab if durable storage is unavailable.
+  }
+}
+
+function removeStoredSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY)
+  } catch {
+    // Local logout should not fail when browser storage is unavailable.
+  }
+}
+
+let currentSession: AuthSession | null = readStoredSession()
+let sessionRevision = 0
+let refreshInFlight: Promise<AuthSession | null> | null = null
 
 export class ApiError extends Error {
   code: string
@@ -68,23 +105,19 @@ export class ApiError extends Error {
 }
 
 export function getSession(): AuthSession | null {
-  const value = localStorage.getItem(SESSION_KEY)
-  if (!value) return null
-
-  try {
-    return JSON.parse(value) as AuthSession
-  } catch {
-    localStorage.removeItem(SESSION_KEY)
-    return null
-  }
+  return currentSession
 }
 
 export function saveSession(session: AuthSession) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+  currentSession = session
+  persistSession(session)
+  sessionRevision += 1
 }
 
 export function clearSession() {
-  localStorage.removeItem(SESSION_KEY)
+  currentSession = null
+  removeStoredSession()
+  sessionRevision += 1
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
@@ -103,23 +136,39 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 async function refreshSession(): Promise<AuthSession | null> {
+  if (refreshInFlight) return refreshInFlight
+
   const session = getSession()
   if (!session) return null
+  const revision = sessionRevision
 
-  const response = await fetch(`${API_BASE_URL}/v1/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken: session.refreshToken }),
-  })
+  refreshInFlight = (async () => {
+    const response = await fetch(`${API_BASE_URL}/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+    })
 
-  if (!response.ok) {
-    clearSession()
-    return null
+    if (!response.ok) {
+      if (revision === sessionRevision && getSession()?.refreshToken === session.refreshToken) {
+        clearSession()
+      }
+      return null
+    }
+
+    const refreshed = (await response.json()) as AuthSession
+    if (revision !== sessionRevision || getSession()?.refreshToken !== session.refreshToken) {
+      return null
+    }
+    saveSession(refreshed)
+    return refreshed
+  })()
+
+  try {
+    return await refreshInFlight
+  } finally {
+    refreshInFlight = null
   }
-
-  const refreshed = (await response.json()) as AuthSession
-  saveSession(refreshed)
-  return refreshed
 }
 
 export async function apiRequest<T>(

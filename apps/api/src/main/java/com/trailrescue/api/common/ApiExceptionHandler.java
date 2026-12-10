@@ -9,8 +9,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -39,6 +42,21 @@ public class ApiExceptionHandler {
 						request.getRequestURI(),
 						Instant.now(),
 						details));
+	}
+
+	@ExceptionHandler({
+			MissingRequestHeaderException.class,
+			MethodArgumentTypeMismatchException.class,
+			HttpMessageNotReadableException.class
+	})
+	ResponseEntity<ApiError> handleMalformedRequest(Exception exception, HttpServletRequest request) {
+		return ResponseEntity.badRequest()
+				.body(new ApiError(
+						"VALIDATION_FAILED",
+						"Request validation failed.",
+						request.getRequestURI(),
+						Instant.now(),
+						Map.of()));
 	}
 
 	public record ApiError(

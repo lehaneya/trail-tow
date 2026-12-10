@@ -7,7 +7,7 @@
     "apps/mobile"
   ],
   "scripts": {
-    "api:dev": "mvn -f apps/api/pom.xml spring-boot:run",
+    "api:dev": "mvn -f apps/api/pom.xml spring-boot:run -Dspring-boot.run.profiles=local",
     "api:test": "mvn -f apps/api/pom.xml test",
     "api:package": "mvn -f apps/api/pom.xml package",
     "web:dev": "npm --workspace apps/web run dev",

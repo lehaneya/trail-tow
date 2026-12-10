@@ -13,6 +13,30 @@ export type AuthSession = {
 };
 
 export type VehicleType = 'MOTORCYCLE' | 'ATV' | 'UTV' | 'FOUR_BY_FOUR' | 'DIRT_BIKE' | 'OTHER';
+export type SituationType =
+  | 'MECHANICAL_BREAKDOWN'
+  | 'STUCK'
+  | 'ROLLOVER'
+  | 'FLAT_TIRE'
+  | 'OUT_OF_FUEL'
+  | 'ACCIDENT'
+  | 'OTHER';
+export type JobStatus =
+  | 'DRAFT'
+  | 'REQUESTED'
+  | 'DISPATCHING'
+  | 'OFFERED'
+  | 'ACCEPTED'
+  | 'EN_ROUTE'
+  | 'ARRIVED'
+  | 'COMPLETED'
+  | 'PAYMENT_PENDING'
+  | 'PAID'
+  | 'PAYMENT_FAILED'
+  | 'DISPUTED'
+  | 'NO_OPERATOR_AVAILABLE'
+  | 'MANUAL_DISPATCH'
+  | 'CANCELLED';
 
 export type Vehicle = {
   id: string;
@@ -33,13 +57,47 @@ export type RiderProfile = {
   vehicles: Vehicle[];
 };
 
+export type JobView = {
+  jobId: string;
+  publicReference: string;
+  status: JobStatus;
+  origin: 'APP' | 'SATELLITE_SMS' | 'SATELLITE_EMAIL' | 'ADMIN';
+  vehicleId: string;
+  vehicleType: VehicleType;
+  situationType: SituationType;
+  notes: string | null;
+  location: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+  };
+  riderContact: {
+    fullName: string;
+    phone: string | null;
+    emergencyContactName: string | null;
+    emergencyContactPhone: string | null;
+  } | null;
+  requestedAt: string;
+  acceptedAt: string | null;
+  operatorId: string | null;
+};
+
+export type CreateRescueResponse = {
+  jobId: string;
+  publicReference: string;
+  status: JobStatus;
+  message: string;
+};
+
 type ApiErrorBody = {
   code?: string;
   message?: string;
 };
 
 const SESSION_KEY = 'trailrescue.rider.session';
+const ACTIVE_JOB_KEY = 'trailrescue.rider.active-job-id';
 const API_URL = process.env.EXPO_PUBLIC_TRAILRESCUE_API_URL ?? 'http://10.0.2.2:8080';
+let refreshInFlight: Promise<AuthSession | null> | null = null;
 
 export class ApiError extends Error {
   code: string;
@@ -72,6 +130,18 @@ export async function clearSession() {
   await SecureStore.deleteItemAsync(SESSION_KEY);
 }
 
+export async function getStoredActiveJobId(): Promise<string | null> {
+  return SecureStore.getItemAsync(ACTIVE_JOB_KEY);
+}
+
+export async function saveActiveJobId(jobId: string) {
+  await SecureStore.setItemAsync(ACTIVE_JOB_KEY, jobId);
+}
+
+export async function clearActiveJobId() {
+  await SecureStore.deleteItemAsync(ACTIVE_JOB_KEY);
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let body: ApiErrorBody = {};
@@ -86,7 +156,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function refreshSession(): Promise<AuthSession | null> {
+async function performRefresh(): Promise<AuthSession | null> {
   const session = await getSession();
   if (!session) return null;
 
@@ -95,14 +165,23 @@ async function refreshSession(): Promise<AuthSession | null> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refreshToken: session.refreshToken }),
   });
-  if (!response.ok) {
+  if (response.status === 401) {
     await clearSession();
     return null;
   }
 
-  const refreshed = (await response.json()) as AuthSession;
+  const refreshed = await parseResponse<AuthSession>(response);
   await saveSession(refreshed);
   return refreshed;
+}
+
+async function refreshSession(): Promise<AuthSession | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 export async function apiRequest<T>(

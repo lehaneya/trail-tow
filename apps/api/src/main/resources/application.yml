@@ -18,7 +18,7 @@ spring:
 trailrescue:
   auth:
     issuer: ${TRAILRESCUE_AUTH_ISSUER:trailrescue-api}
-    jwt-secret: ${TRAILRESCUE_JWT_SECRET:local-development-secret-change-before-deploying}
+    jwt-secret: ${TRAILRESCUE_JWT_SECRET:}
     access-token-ttl: ${TRAILRESCUE_ACCESS_TOKEN_TTL:PT15M}
     refresh-token-ttl: ${TRAILRESCUE_REFRESH_TOKEN_TTL:P30D}
   email:
@@ -27,6 +27,19 @@ trailrescue:
     from: ${TRAILRESCUE_EMAIL_FROM:}
     password-reset-url: ${TRAILRESCUE_PASSWORD_RESET_URL:http://localhost:5173/reset-password}
     message-stream: ${TRAILRESCUE_EMAIL_MESSAGE_STREAM:outbound}
+  dispatch:
+    offer-ttl: ${TRAILRESCUE_DISPATCH_OFFER_TTL:PT2M}
+    dispatch-deadline: ${TRAILRESCUE_DISPATCH_DEADLINE:PT5M}
+    retry-interval: ${TRAILRESCUE_DISPATCH_RETRY_INTERVAL:PT15S}
+    scheduler-delay: ${TRAILRESCUE_DISPATCH_SCHEDULER_DELAY:1000}
+    location-max-age: ${TRAILRESCUE_OPERATOR_LOCATION_MAX_AGE:PT10M}
+    location-max-accuracy-meters: ${TRAILRESCUE_OPERATOR_LOCATION_MAX_ACCURACY_METERS:100}
+    request-max-accuracy-meters: ${TRAILRESCUE_REQUEST_LOCATION_MAX_ACCURACY_METERS:500}
+  twilio:
+    sms-provider: ${TRAILRESCUE_TWILIO_SMS_PROVIDER:logging}
+    account-sid: ${TRAILRESCUE_TWILIO_ACCOUNT_SID:}
+    auth-token: ${TRAILRESCUE_TWILIO_AUTH_TOKEN:}
+    from-number: ${TRAILRESCUE_TWILIO_FROM_NUMBER:}
 
 server:
   port: ${PORT:8080}

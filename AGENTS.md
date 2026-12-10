@@ -55,3 +55,5 @@ A change is done only when:
 ## Custom Agents
 
 Project agents are defined in `.codex/agents/`. Codex spawns agents only when explicitly asked. Use the orchestration prompts in `codex-agents/README.md`.
+
+Claude Code equivalents live in `.claude/agents/` (same names) and `.claude/skills/` (`/feature`, `/plan-milestone`, `/release-check`, `/incident`). Keep the Codex and Claude agent definitions in sync. Agents run only when the user asks.

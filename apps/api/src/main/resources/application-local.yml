@@ -1,0 +1,3 @@
+trailrescue:
+  auth:
+    jwt-secret: ${TRAILRESCUE_JWT_SECRET:local-development-jwt-secret-for-explicit-local-profile-only}

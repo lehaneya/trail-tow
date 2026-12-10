@@ -242,6 +242,7 @@ Only one offer can be `SENT` for a job in MVP. Later versions may fan out to mul
 | parse_status | text | PARSED, FAILED, IGNORED. |
 | parse_error | text | Nullable. |
 | parsed_location | geography(Point, 4326) | Nullable. |
+| parse_confidence | numeric | Nullable parser confidence from 0 to 1. |
 | parsed_at | timestamptz | Nullable. |
 | job_id | uuid | Nullable FK jobs. |
 | created_at | timestamptz | Required. |
@@ -271,12 +272,14 @@ Only one offer can be `SENT` for a job in MVP. Later versions may fan out to mul
 | id | uuid | Primary key. |
 | channel | text | SMS, EMAIL, PUSH. |
 | recipient | text | Phone/email/device token reference. |
+| body | text | Rendered outbound message body where applicable. |
 | template | text | Template key. |
 | status | text | QUEUED, SENT, DELIVERED, FAILED. |
 | provider_message_id | text | Nullable. |
 | job_id | uuid | Nullable. |
 | error | text | Nullable. |
 | created_at | timestamptz | Required. |
+| updated_at | timestamptz | Required. |
 
 ### audit_events
 
@@ -299,6 +302,7 @@ create index ix_jobs_status_requested_at on jobs (status, requested_at);
 create index ix_jobs_location_gist on jobs using gist (location);
 create index ix_operator_service_zones_zone_gist on operator_service_zones using gist (zone);
 create index ix_satellite_messages_created_at on satellite_messages (created_at);
+create index ix_satellite_messages_parse_status_created on satellite_messages (parse_status, created_at);
 create unique index ux_satellite_provider_message on satellite_messages (provider, provider_message_id)
   where provider_message_id is not null;
 create index ix_dispatch_offers_job_status on dispatch_offers (job_id, status);
@@ -332,4 +336,3 @@ For operator current-location ranking, keep an `operator_locations` table or cac
 | Operator documents | Keep while active and for required legal period after deactivation. |
 | Location updates | Keep detailed points for 30 to 90 days, then reduce to job status timestamps. |
 | Audit events | Keep indefinitely. |
-

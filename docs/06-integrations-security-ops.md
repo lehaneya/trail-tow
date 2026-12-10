@@ -48,12 +48,34 @@ Security:
 - Validate `X-Twilio-Signature`.
 - Reject invalid signatures.
 - Allow replay-safe deduplication using `MessageSid` when present.
+- Configure `TRAILRESCUE_TWILIO_AUTH_TOKEN`; missing or blank tokens cause
+  inbound webhook requests to fail signature validation.
+
+Current backend support:
+- Stores full form payloads in `satellite_messages.raw_payload`.
+- Parses coordinate URL query parameters, decimal coordinate pairs, and simple
+  directional coordinate pairs.
+- Creates a `SATELLITE_SMS` job for valid coordinates using `OTHER` vehicle and
+  situation values until real message fixtures support safe inference.
+- Records failed parse audit events and exposes failed messages through the
+  admin satellite message API.
 
 Outbound SMS:
-- satellite confirmation
+- satellite confirmation on operator acceptance
 - no-operator message
 - admin escalation
 - optional operator fallback alert
+
+Current outbound implementation:
+- Local and test environments use a logging SMS sender by default.
+- Real Twilio outbound is enabled with `TRAILRESCUE_TWILIO_SMS_PROVIDER=twilio`
+  plus `TRAILRESCUE_TWILIO_ACCOUNT_SID`,
+  `TRAILRESCUE_TWILIO_AUTH_TOKEN`, and `TRAILRESCUE_TWILIO_FROM_NUMBER`.
+- Satellite operator-accepted confirmations are recorded in `notifications`,
+  constrained to 160 characters, and deduplicated by job/template.
+- Failed confirmation delivery leaves the job accepted, marks the notification
+  failed, writes an audit event, and creates a `SATELLITE_CONFIRMATION_SMS_FAILED`
+  admin escalation.
 
 Operational rule:
 - If outbound SMS to a satellite-origin rider fails, create an admin escalation.
@@ -132,7 +154,11 @@ Session model:
 - Short-lived JWT access token.
 - Rotating refresh token stored securely.
 - Mobile uses secure storage/keychain.
-- Web uses secure, httpOnly cookies for refresh token if practical.
+- Web currently persists the operator session in browser storage so active
+  offer/job polling survives reloads; move the refresh token to a secure,
+  httpOnly cookie when the backend cookie flow is added.
+- API startup must fail closed outside explicit local/test profiles unless
+  `TRAILRESCUE_JWT_SECRET` is set to a high-entropy value.
 
 ## Sensitive Data
 
@@ -143,6 +169,13 @@ Protect:
 - location history
 - raw satellite messages
 - emergency contacts
+
+Location visibility:
+- Offered operators can see the current rescue location needed to decide
+  whether to accept.
+- Rider contact details stay withheld until an operator accepts the job.
+- Operators cannot retrieve jobs unless currently offered, assigned, or
+  explicitly allowed by admin permissions.
 
 Never store:
 - raw credit card data
@@ -224,4 +257,3 @@ Required before production pilot:
 - Payment dispute and cancellation policy.
 
 Legal review is not optional because the product touches safety, location, payments, and third-party recovery work.
-

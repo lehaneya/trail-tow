@@ -99,7 +99,9 @@ Adds an inReach sender identifier.
 
 ### POST /v1/rescue-requests
 
-Creates an app-origin rescue request.
+Creates an app-origin rescue request. Clients must send an `Idempotency-Key`
+header. The backend validates that the selected vehicle belongs to the rider
+and that `vehicleType` matches that vehicle.
 
 ```json
 {
@@ -111,8 +113,7 @@ Creates an app-origin rescue request.
     "latitude": 43.4516,
     "longitude": -80.4925,
     "accuracyMeters": 12
-  },
-  "photos": ["object-key-1"]
+  }
 }
 ```
 
@@ -135,6 +136,14 @@ Returns job details visible to the authenticated actor.
 
 Lightweight polling fallback for clients that cannot hold a realtime connection.
 
+### GET /v1/rider/jobs/active
+
+Returns the rider's active rescue job, or `ACTIVE_JOB_NOT_FOUND`.
+
+### GET /v1/operator/jobs/active
+
+Returns the operator's accepted active job, or `ACTIVE_JOB_NOT_FOUND`.
+
 ### POST /v1/jobs/{jobId}/cancel
 
 ```json
@@ -145,7 +154,8 @@ Lightweight polling fallback for clients that cannot hold a realtime connection.
 
 ### POST /v1/jobs/{jobId}/complete
 
-Operator marks job complete.
+Planned for a later milestone. Operator completion is not implemented in
+Phase 1, Milestone 2.
 
 ```json
 {
@@ -195,6 +205,18 @@ GeoJSON polygon or multipolygon.
 }
 ```
 
+### GET /v1/operator/service-zones
+
+Lists the authenticated operator's service zones.
+
+### PUT /v1/operator/service-zones/{zoneId}
+
+Updates a service zone owned by the authenticated operator.
+
+### DELETE /v1/operator/service-zones/{zoneId}
+
+Deletes a service zone owned by the authenticated operator.
+
 ### PUT /v1/operator/availability
 
 ```json
@@ -203,7 +225,7 @@ GeoJSON polygon or multipolygon.
 }
 ```
 
-### POST /v1/operator/location
+### PUT /v1/operator/location
 
 Operator app/dashboard sends latest location during active jobs or while online if allowed.
 
@@ -218,11 +240,13 @@ Operator app/dashboard sends latest location during active jobs or while online 
 
 ### GET /v1/operator/job-offers/current
 
-Returns the active offer, if any.
+Returns the active offer, if any. A `204` response means there is currently no
+offer.
 
 ### POST /v1/operator/job-offers/{offerId}/accept
 
-Accepts a dispatch offer.
+Accepts a dispatch offer. Acceptance is guarded by offer ownership, expiry, and
+job-state locks.
 
 ### POST /v1/operator/job-offers/{offerId}/decline
 
@@ -234,7 +258,8 @@ Accepts a dispatch offer.
 
 ### POST /v1/operator/jobs/{jobId}/arrived
 
-Marks operator arrived.
+Planned for a later milestone. Operator progress transitions are not implemented
+in Phase 1, Milestone 2.
 
 ## Payments
 
@@ -256,18 +281,21 @@ Returns completed jobs and payout status.
 
 ## Admin
 
-### GET /v1/admin/operators/pending
+### GET /v1/admin/operators
 
-Lists pending operator applications.
+Lists operator applications by status. Defaults to pending operators.
 
-### POST /v1/admin/operators/{operatorId}/approve
+```text
+?status=PENDING
+```
 
-Approves operator.
+### POST /v1/admin/operators/{operatorId}/decision
 
-### POST /v1/admin/operators/{operatorId}/reject
+Approves or rejects an operator and records an audit event.
 
 ```json
 {
+  "decision": "REJECT",
   "reason": "Insurance document unreadable."
 }
 ```
@@ -277,8 +305,12 @@ Approves operator.
 Filter parameters:
 
 ```text
-?status=FAILED&from=2026-06-01&to=2026-06-19
+?status=FAILED&limit=50
 ```
+
+Returns raw satellite message metadata, parse status, parse confidence,
+parsed coordinates when available, and linked job ID when a job has been
+created. Message bodies and payloads are admin-only sensitive data.
 
 ### POST /v1/admin/satellite-messages/{messageId}/create-job
 
@@ -313,6 +345,8 @@ Requirements:
 - Store raw payload before parsing.
 - Return 2xx for accepted processing, even if parse fails and creates admin work.
 - Deduplicate by provider message SID when available.
+- Valid coordinate fixtures create `SATELLITE_SMS` jobs with `OTHER` vehicle and
+  situation type until the parser can reliably infer more dispatch attributes.
 
 ### POST /v1/webhooks/stripe
 
@@ -383,4 +417,3 @@ SATELLITE_PARSE_FAILED
 WEBHOOK_SIGNATURE_INVALID
 PROVIDER_TEMPORARILY_UNAVAILABLE
 ```
-

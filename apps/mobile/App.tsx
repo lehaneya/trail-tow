@@ -1,8 +1,10 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
+  type AppStateStatus,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,15 +18,23 @@ import {
 import {
   ApiError,
   apiRequest,
+  clearActiveJobId,
   clearSession,
+  getStoredActiveJobId,
   getSession,
   logout,
+  saveActiveJobId,
   saveSession,
   type AuthSession,
+  type CreateRescueResponse,
+  type JobStatus,
+  type JobView,
   type RiderProfile,
   type Vehicle,
   type VehicleType,
 } from './api';
+import { JobStatusScreen, type TrackedJob } from './JobStatusScreen';
+import { RescueRequestScreen } from './RescueRequestScreen';
 
 const vehicleTypes: { value: VehicleType; label: string }[] = [
   { value: 'MOTORCYCLE', label: 'Motorcycle' },
@@ -39,6 +49,15 @@ function messageFor(error: unknown) {
   if (error instanceof ApiError || error instanceof Error) return error.message;
   return 'Something went wrong. Please try again.';
 }
+
+const terminalJobStatuses = new Set<JobStatus>([
+  'COMPLETED',
+  'PAID',
+  'PAYMENT_FAILED',
+  'DISPUTED',
+  'NO_OPERATOR_AVAILABLE',
+  'CANCELLED',
+]);
 
 function Field({
   label,
@@ -226,37 +245,131 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
 
 function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
   const [profile, setProfile] = useState<RiderProfile | null>(null);
-  const [screen, setScreen] = useState<'home' | 'profile' | 'vehicle'>('home');
+  const [screen, setScreen] = useState<'home' | 'profile' | 'vehicle' | 'rescue' | 'status'>('home');
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [error, setError] = useState('');
+  const [activeJob, setActiveJob] = useState<TrackedJob | null>(null);
+  const [jobError, setJobError] = useState('');
+  const [jobRefreshing, setJobRefreshing] = useState(false);
+  const [lastJobUpdateAt, setLastJobUpdateAt] = useState<number | null>(null);
+  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
+  const activeJobRef = useRef<TrackedJob | null>(null);
+  const jobRequestInFlight = useRef(false);
+  const hasActiveRescue = activeJob !== null && !terminalJobStatuses.has(activeJob.status);
 
-  async function loadProfile() {
+  useEffect(() => {
+    activeJobRef.current = activeJob;
+  }, [activeJob]);
+
+  const handleUnauthenticated = useCallback(async () => {
+    await clearSession();
+    onSignedOut();
+  }, [onSignedOut]);
+
+  const recordJob = useCallback(async (job: TrackedJob) => {
+    activeJobRef.current = job;
+    setActiveJob(job);
+    setLastJobUpdateAt(Date.now());
+    setJobError('');
+    if (terminalJobStatuses.has(job.status)) await clearActiveJobId();
+    else await saveActiveJobId(job.jobId);
+  }, []);
+
+  const refreshJob = useCallback(async (mode: 'restore' | 'poll') => {
+    if (jobRequestInFlight.current) return;
+    jobRequestInFlight.current = true;
+    setJobRefreshing(true);
+    try {
+      let loaded: JobView | null = null;
+      if (mode === 'restore') {
+        try {
+          loaded = await apiRequest<JobView>('/v1/rider/jobs/active');
+        } catch (requestError) {
+          if (
+            requestError instanceof ApiError &&
+            requestError.status === 404 &&
+            requestError.code === 'ACTIVE_JOB_NOT_FOUND'
+          ) {
+            const storedJobId = await getStoredActiveJobId();
+            if (storedJobId) {
+              try {
+                loaded = await apiRequest<JobView>(`/v1/jobs/${storedJobId}`);
+              } catch (storedError) {
+                if (
+                  storedError instanceof ApiError &&
+                  storedError.status === 404 &&
+                  storedError.code === 'JOB_NOT_FOUND'
+                ) {
+                  await clearActiveJobId();
+                } else {
+                  throw storedError;
+                }
+              }
+            }
+          } else {
+            throw requestError;
+          }
+        }
+      } else {
+        const current = activeJobRef.current;
+        if (current) loaded = await apiRequest<JobView>(`/v1/jobs/${current.jobId}`);
+      }
+
+      if (loaded) {
+        await recordJob(loaded);
+        setScreen('status');
+      }
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 401) {
+        await handleUnauthenticated();
+        return;
+      }
+      setJobError(messageFor(requestError));
+    } finally {
+      jobRequestInFlight.current = false;
+      setJobRefreshing(false);
+    }
+  }, [handleUnauthenticated, recordJob]);
+
+  const loadProfile = useCallback(async () => {
     try {
       setProfile(await apiRequest<RiderProfile>('/v1/rider/profile'));
       setError('');
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {
-        await clearSession();
-        onSignedOut();
+        await handleUnauthenticated();
         return;
       }
       setError(messageFor(requestError));
     }
-  }
+  }, [handleUnauthenticated]);
 
   useEffect(() => {
-    let active = true;
-    apiRequest<RiderProfile>('/v1/rider/profile')
-      .then((loaded) => {
-        if (active) setProfile(loaded);
-      })
-      .catch((requestError: unknown) => {
-        if (active) setError(messageFor(requestError));
-      });
-    return () => {
-      active = false;
+    void Promise.allSettled([loadProfile(), refreshJob('restore')]);
+  }, [loadProfile, refreshJob]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      setAppState(nextState);
+      if (nextState === 'active') void refreshJob('restore');
+    });
+    return () => subscription.remove();
+  }, [refreshJob]);
+
+  useEffect(() => {
+    if (!activeJob || appState !== 'active' || terminalJobStatuses.has(activeJob.status)) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await refreshJob('poll');
+      if (!cancelled) timer = setTimeout(poll, 5000);
     };
-  }, []);
+    timer = setTimeout(poll, 1500);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeJob?.jobId, activeJob?.status, appState, refreshJob]);
 
   async function signOut() {
     await logout();
@@ -302,6 +415,42 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
 
+  if (screen === 'rescue') {
+    return (
+      <RescueRequestScreen
+        onActiveConflict={() => {
+          setScreen('home');
+          void refreshJob('restore');
+        }}
+        onBack={() => setScreen('home')}
+        onCreated={(created: CreateRescueResponse) => {
+          void recordJob(created);
+          setScreen('status');
+          setTimeout(() => void refreshJob('poll'), 0);
+        }}
+        onNeedVehicle={() => {
+          setEditingVehicle(null);
+          setScreen('vehicle');
+        }}
+        profile={profile}
+      />
+    );
+  }
+
+  if (screen === 'status' && activeJob) {
+    return (
+      <JobStatusScreen
+        error={jobError}
+        job={activeJob}
+        lastUpdatedAt={lastJobUpdateAt}
+        onBack={() => setScreen('home')}
+        onRefresh={() => void refreshJob('poll')}
+        onUpdated={(updated) => void recordJob(updated)}
+        refreshing={jobRefreshing}
+      />
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
@@ -318,13 +467,33 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
           <View style={styles.topographyOne} />
           <View style={styles.topographyTwo} />
           <View style={styles.locationPin}><Text style={styles.locationPinText}>R</Text></View>
-          <Text style={styles.mapLabel}>Location services connect in the rescue-request milestone.</Text>
+          <Text style={styles.mapLabel}>Location is captured only when you start a rescue request. No map or background tracking is enabled.</Text>
         </View>
 
-        <Pressable disabled style={styles.rescueButton}>
-          <Text style={styles.rescueButtonText}>Request rescue</Text>
-          <Text style={styles.rescueButtonHint}>Coming in the next milestone</Text>
+        <Pressable
+          onPress={() => setScreen(hasActiveRescue ? 'status' : 'rescue')}
+          style={({ pressed }) => [styles.rescueButton, pressed && styles.cardPressed]}
+        >
+          <Text style={styles.rescueButtonText}>{hasActiveRescue ? 'View rescue status' : 'Request rescue'}</Text>
+          <Text style={styles.rescueButtonHint}>
+            {hasActiveRescue ? activeJob.publicReference : 'For vehicle recovery when it is safe to wait'}
+          </Text>
         </Pressable>
+
+        {activeJob && !hasActiveRescue ? (
+          <Pressable onPress={() => setScreen('status')} style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>Last request: {activeJob.status.replaceAll('_', ' ')}</Text>
+            <Text style={styles.emptyCopy}>{activeJob.publicReference} · View the final status and safety guidance.</Text>
+          </Pressable>
+        ) : null}
+
+        {jobError && !activeJob ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>Could not check rescue status</Text>
+            <Text style={styles.emptyCopy}>{jobError}</Text>
+            <ActionButton onPress={() => void refreshJob('restore')}>Try again</ActionButton>
+          </View>
+        ) : null}
 
         <View style={styles.readinessCard}>
           <Text style={styles.cardEyebrow}>Rider readiness</Text>

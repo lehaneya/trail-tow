@@ -1,4 +1,6 @@
 spring:
+  profiles:
+    active: test
   application:
     name: trailrescue-api-test
   datasource:
@@ -19,3 +21,16 @@ trailrescue:
     jwt-secret: test-secret-must-have-at-least-32-bytes
     access-token-ttl: PT15M
     refresh-token-ttl: P30D
+  dispatch:
+    offer-ttl: PT2M
+    dispatch-deadline: PT5M
+    retry-interval: PT1S
+    scheduler-delay: 60000
+    location-max-age: PT10M
+    location-max-accuracy-meters: 100
+    request-max-accuracy-meters: 500
+  twilio:
+    sms-provider: logging
+    account-sid: ACtest
+    auth-token: test-twilio-auth-token
+    from-number: "+15558675309"

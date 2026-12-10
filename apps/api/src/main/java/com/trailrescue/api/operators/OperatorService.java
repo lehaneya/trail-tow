@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.trailrescue.api.common.ApiException;
+import com.trailrescue.api.dispatch.DispatchProperties;
 import com.trailrescue.api.operators.OperatorController.OperatorProfileResponse;
 import com.trailrescue.api.operators.OperatorController.ReadinessResponse;
 import com.trailrescue.api.operators.OperatorController.UpdateCapabilitiesRequest;
@@ -19,10 +20,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class OperatorService {
 
 	private final OperatorRepository operatorRepository;
+	private final OperatorDispatchReadinessRepository dispatchReadinessRepository;
+	private final DispatchProperties dispatchProperties;
 	private final Clock clock = Clock.systemUTC();
 
-	public OperatorService(OperatorRepository operatorRepository) {
+	public OperatorService(OperatorRepository operatorRepository,
+			OperatorDispatchReadinessRepository dispatchReadinessRepository,
+			DispatchProperties dispatchProperties) {
 		this.operatorRepository = operatorRepository;
+		this.dispatchReadinessRepository = dispatchReadinessRepository;
+		this.dispatchProperties = dispatchProperties;
 	}
 
 	@Transactional(readOnly = true)
@@ -85,6 +92,10 @@ public class OperatorService {
 				&& operator.getCurrency() != null;
 		boolean approved = operator.getVerificationStatus() == OperatorStatus.APPROVED;
 		boolean paymentsReady = operator.isStripeChargesEnabled() && operator.isStripePayoutsEnabled();
+		boolean serviceZoneReady = dispatchReadinessRepository.hasActiveServiceZone(operator.getId());
+		boolean locationReady = dispatchReadinessRepository.hasDispatchReadyLocation(operator.getId(),
+				clock.instant().minus(dispatchProperties.locationMaxAge()),
+				dispatchProperties.locationMaxAccuracyMeters());
 		var missing = new ArrayList<String>();
 		if (!profileComplete) {
 			missing.add("PROFILE");
@@ -98,7 +109,14 @@ public class OperatorService {
 		if (!paymentsReady) {
 			missing.add("PAYMENTS");
 		}
+		if (!serviceZoneReady) {
+			missing.add("SERVICE_ZONE");
+		}
+		if (!locationReady) {
+			missing.add("CURRENT_LOCATION");
+		}
 		return new ReadinessResponse(profileComplete, capabilitiesComplete, approved, paymentsReady,
+				serviceZoneReady, locationReady,
 				missing.isEmpty(), missing);
 	}
 

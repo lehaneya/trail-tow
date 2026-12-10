@@ -2,6 +2,8 @@
 
 The executable project-scoped agent definitions are stored in `.codex/agents/`, which is the location Codex loads from the repository. This directory contains the reusable operating playbook.
 
+Claude Code versions of these agents and workflows live in `.claude/agents/` and `.claude/skills/` (`/feature`, `/plan-milestone`, `/release-check`, `/incident`).
+
 ## Agent Team
 
 | Agent | Responsibility | Default behavior |

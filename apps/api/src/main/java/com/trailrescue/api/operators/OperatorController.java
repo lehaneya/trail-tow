@@ -79,6 +79,8 @@ public class OperatorController {
 			boolean capabilitiesComplete,
 			boolean approved,
 			boolean paymentsReady,
+			boolean serviceZoneReady,
+			boolean locationReady,
 			boolean readyToGoOnline,
 			List<String> missingRequirements) {
 	}
