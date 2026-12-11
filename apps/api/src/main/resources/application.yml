@@ -35,11 +35,18 @@ trailrescue:
     location-max-age: ${TRAILRESCUE_OPERATOR_LOCATION_MAX_AGE:PT10M}
     location-max-accuracy-meters: ${TRAILRESCUE_OPERATOR_LOCATION_MAX_ACCURACY_METERS:100}
     request-max-accuracy-meters: ${TRAILRESCUE_REQUEST_LOCATION_MAX_ACCURACY_METERS:500}
+  tracking:
+    assumed-speed-kmh: ${TRAILRESCUE_TRACKING_ASSUMED_SPEED_KMH:30}
+  satellite:
+    max-open-jobs-per-sender: ${TRAILRESCUE_SATELLITE_MAX_OPEN_JOBS_PER_SENDER:1}
+    max-messages-per-sender-per-hour: ${TRAILRESCUE_SATELLITE_MAX_MESSAGES_PER_SENDER_PER_HOUR:10}
   twilio:
     sms-provider: ${TRAILRESCUE_TWILIO_SMS_PROVIDER:logging}
     account-sid: ${TRAILRESCUE_TWILIO_ACCOUNT_SID:}
     auth-token: ${TRAILRESCUE_TWILIO_AUTH_TOKEN:}
     from-number: ${TRAILRESCUE_TWILIO_FROM_NUMBER:}
+    connect-timeout: ${TRAILRESCUE_TWILIO_CONNECT_TIMEOUT:5s}
+    read-timeout: ${TRAILRESCUE_TWILIO_READ_TIMEOUT:10s}
 
 server:
   port: ${PORT:8080}

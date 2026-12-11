@@ -50,6 +50,17 @@ function messageFor(error: unknown) {
   return 'Something went wrong. Please try again.';
 }
 
+// Status changes worth surfacing to the rider even when they are on another screen.
+const attentionJobStatuses = new Set<JobStatus>([
+  'ACCEPTED',
+  'ARRIVED',
+  'COMPLETED',
+  'CANCELLED',
+  'NO_OPERATOR_AVAILABLE',
+]);
+
+type RiderScreen = 'home' | 'profile' | 'vehicle' | 'rescue' | 'status';
+
 const terminalJobStatuses = new Set<JobStatus>([
   'COMPLETED',
   'PAID',
@@ -245,7 +256,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (session: AuthSessio
 
 function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
   const [profile, setProfile] = useState<RiderProfile | null>(null);
-  const [screen, setScreen] = useState<'home' | 'profile' | 'vehicle' | 'rescue' | 'status'>('home');
+  const [screen, setScreen] = useState<RiderScreen>('home');
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [error, setError] = useState('');
   const [activeJob, setActiveJob] = useState<TrackedJob | null>(null);
@@ -253,13 +264,23 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
   const [jobRefreshing, setJobRefreshing] = useState(false);
   const [lastJobUpdateAt, setLastJobUpdateAt] = useState<number | null>(null);
   const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
+  const [jobAttention, setJobAttention] = useState(false);
   const activeJobRef = useRef<TrackedJob | null>(null);
+  const screenRef = useRef<RiderScreen>('home');
+  // Bumped whenever the rider replaces or dismisses the tracked job, so any refresh (restore or
+  // poll) that started before that point is discarded instead of bringing the old job back.
+  const jobGenerationRef = useRef(0);
   const jobRequestInFlight = useRef(false);
   const hasActiveRescue = activeJob !== null && !terminalJobStatuses.has(activeJob.status);
 
   useEffect(() => {
     activeJobRef.current = activeJob;
   }, [activeJob]);
+
+  useEffect(() => {
+    screenRef.current = screen;
+    if (screen === 'status') setJobAttention(false);
+  }, [screen]);
 
   const handleUnauthenticated = useCallback(async () => {
     await clearSession();
@@ -278,6 +299,7 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
   const refreshJob = useCallback(async (mode: 'restore' | 'poll') => {
     if (jobRequestInFlight.current) return;
     jobRequestInFlight.current = true;
+    const generation = jobGenerationRef.current;
     setJobRefreshing(true);
     try {
       let loaded: JobView | null = null;
@@ -315,15 +337,28 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
         if (current) loaded = await apiRequest<JobView>(`/v1/jobs/${current.jobId}`);
       }
 
+      // A refresh that was in flight when the rider dismissed or replaced the job must not bring it back.
+      if (generation !== jobGenerationRef.current) return;
+      if (loaded && mode === 'poll' && activeJobRef.current?.jobId !== loaded.jobId) loaded = null;
       if (loaded) {
+        const previous = activeJobRef.current;
+        const isNewJob = !previous || previous.jobId !== loaded.jobId;
+        const statusChanged = isNewJob || previous.status !== loaded.status;
         await recordJob(loaded);
-        setScreen('status');
+        // Navigate only for a newly restored job or a status change that needs attention, and only
+        // from home. Never pull the rider off a form; show the in-progress banner there instead.
+        const needsAttention = statusChanged && (isNewJob ? mode === 'restore' : attentionJobStatuses.has(loaded.status));
+        if (needsAttention) {
+          if (screenRef.current === 'home') setScreen('status');
+          else if (screenRef.current !== 'status') setJobAttention(true);
+        }
       }
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {
         await handleUnauthenticated();
         return;
       }
+      if (generation !== jobGenerationRef.current) return;
       setJobError(messageFor(requestError));
     } finally {
       jobRequestInFlight.current = false;
@@ -371,6 +406,24 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
     };
   }, [activeJob?.jobId, activeJob?.status, appState, refreshJob]);
 
+  // Only offered for closed jobs (completed, paid, cancelled). Forget the job locally so rider home
+  // offers a fresh request; the backend remains the record of the job.
+  async function dismissJob() {
+    jobGenerationRef.current += 1;
+    activeJobRef.current = null;
+    setJobAttention(false);
+    setActiveJob(null);
+    setLastJobUpdateAt(null);
+    setJobError('');
+    setScreen('home');
+    try {
+      await clearActiveJobId();
+    } catch {
+      // recordJob already cleared it when the terminal status arrived; a failure here only means a
+      // later restore may show the closed job again, which is safe.
+    }
+  }
+
   async function signOut() {
     await logout();
     onSignedOut();
@@ -387,18 +440,47 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
 
-  if (screen === 'profile') {
+  // Shown on profile, vehicle and rescue screens so the rider can keep editing while a rescue
+  // progresses; polling continues in the background regardless of screen.
+  const rescueBanner =
+    hasActiveRescue || jobAttention ? (
+      <SafeAreaView style={styles.rescueBannerArea}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setScreen('status')}
+          style={({ pressed }) => [styles.rescueBanner, jobAttention && styles.rescueBannerAttention, pressed && styles.cardPressed]}
+        >
+          <Text style={styles.rescueBannerText}>
+            {jobAttention && activeJob
+              ? `Rescue update: ${activeJob.status.replaceAll('_', ' ').toLowerCase()} — view status`
+              : 'Rescue in progress — view status'}
+          </Text>
+        </Pressable>
+      </SafeAreaView>
+    ) : null;
+
+  function withBanner(content: ReactNode) {
+    if (!rescueBanner) return content;
     return (
+      <View style={styles.bannerLayout}>
+        {rescueBanner}
+        {content}
+      </View>
+    );
+  }
+
+  if (screen === 'profile') {
+    return withBanner(
       <ProfileScreen
         onBack={() => setScreen('home')}
         onSaved={setProfile}
         profile={profile}
-      />
+      />,
     );
   }
 
   if (screen === 'vehicle') {
-    return (
+    return withBanner(
       <VehicleScreen
         onBack={() => {
           setEditingVehicle(null);
@@ -411,12 +493,12 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
         }}
         profile={profile}
         vehicle={editingVehicle}
-      />
+      />,
     );
   }
 
   if (screen === 'rescue') {
-    return (
+    return withBanner(
       <RescueRequestScreen
         onActiveConflict={() => {
           setScreen('home');
@@ -424,6 +506,7 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
         }}
         onBack={() => setScreen('home')}
         onCreated={(created: CreateRescueResponse) => {
+          jobGenerationRef.current += 1;
           void recordJob(created);
           setScreen('status');
           setTimeout(() => void refreshJob('poll'), 0);
@@ -433,7 +516,7 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
           setScreen('vehicle');
         }}
         profile={profile}
-      />
+      />,
     );
   }
 
@@ -444,6 +527,7 @@ function RiderApp({ onSignedOut }: { onSignedOut: () => void }) {
         job={activeJob}
         lastUpdatedAt={lastJobUpdateAt}
         onBack={() => setScreen('home')}
+        onDone={() => void dismissJob()}
         onRefresh={() => void refreshJob('poll')}
         onUpdated={(updated) => void recordJob(updated)}
         refreshing={jobRefreshing}
@@ -753,6 +837,11 @@ export default function App() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f3f4ed' },
+  bannerLayout: { flex: 1, backgroundColor: '#f3f4ed' },
+  rescueBannerArea: { backgroundColor: '#173f2c' },
+  rescueBanner: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#173f2c' },
+  rescueBannerAttention: { backgroundColor: '#a5531f' },
+  rescueBannerText: { color: '#f6f8f0', fontSize: 14, fontWeight: '900', textAlign: 'center' },
   container: { gap: 18, padding: 20, paddingBottom: 42 },
   loadingPage: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, padding: 30, backgroundColor: '#143b29' },
   loadingText: { color: '#e9efe9', fontSize: 16, textAlign: 'center' },

@@ -505,6 +505,23 @@ textarea:focus {
   background: #e3f2df;
 }
 
+.status-pill.accepted,
+.status-pill.en-route,
+.status-pill.arrived,
+.status-pill.completed,
+.status-pill.paid {
+  color: #225a3b;
+  background: #e3f2df;
+}
+
+.status-pill.cancelled,
+.status-pill.no-operator-available,
+.status-pill.payment-failed,
+.status-pill.disputed {
+  color: #8b3025;
+  background: #f8e2dc;
+}
+
 .readiness-list {
   display: grid;
   gap: 2px;
@@ -1008,6 +1025,309 @@ legend {
   line-height: 1.6;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.live-region .success-message {
+  margin-top: 18px;
+}
+
+.secondary-button.danger {
+  background: #9a392c;
+}
+
+.text-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.job-progress {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-progress li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #e4e8df;
+  border-radius: 7px;
+  color: #78827c;
+  background: #fafbf8;
+  font-size: 0.8rem;
+}
+
+.job-progress li > span:first-child {
+  font-weight: 900;
+}
+
+.job-progress li strong {
+  color: #26332b;
+  font-size: 0.88rem;
+}
+
+.job-progress li.complete {
+  border-color: #cfe0d1;
+  background: #f2f8ee;
+}
+
+.job-progress li.complete > span:first-child {
+  color: #275f42;
+}
+
+.job-actions,
+.complete-form,
+.location-sharing,
+.cancel-job {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.complete-form textarea {
+  min-height: 96px;
+  font-family: inherit;
+}
+
+.location-sharing {
+  padding: 14px 16px;
+  border: 1px solid #e4e8df;
+  border-radius: 8px;
+  background: #fafbf8;
+}
+
+.location-sharing p {
+  margin: 0;
+  color: #5d6962;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.location-sharing .form-error p {
+  color: inherit;
+}
+
+.cancel-job {
+  padding-top: 16px;
+  border-top: 1px solid #e6e9e2;
+}
+
+.job-list {
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.compact-select {
+  min-width: 180px;
+}
+
+.compact-select select {
+  min-height: 38px;
+}
+
+.job-timeline {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.job-timeline li {
+  color: #5d6962;
+  line-height: 1.45;
+}
+
+.job-timeline li strong {
+  display: block;
+  margin-bottom: 0;
+  color: #26332b;
+}
+
+.job-timeline li span {
+  font-size: 0.82rem;
+}
+
+.filter-tabs.three {
+  grid-template-columns: repeat(3, minmax(64px, 1fr));
+}
+
+.filter-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.count-badge {
+  min-width: 22px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #3c4941;
+  background: #dfe4da;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.count-badge.attention {
+  color: #1f2716;
+  background: #d9e361;
+}
+
+.satellite-message-row.awaiting {
+  border-left: 4px solid #c9a227;
+}
+
+.awaiting-flag {
+  color: #735b13;
+  font-weight: 850;
+}
+
+.status-pill.held {
+  color: #735b13;
+  background: #f5edc9;
+}
+
+.admin-action-panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e7d79a;
+  border-radius: 8px;
+  background: #fffaf0;
+}
+
+.admin-action-panel.cancel-job {
+  border-color: #e1b7ae;
+  background: #fff6f3;
+}
+
+.admin-action-panel strong {
+  color: #26332b;
+}
+
+.admin-action-panel p {
+  margin: 0;
+}
+
+.warning-note {
+  color: #735b13;
+  font-weight: 750;
+}
+
+.action-notice {
+  margin-top: 18px;
+}
+
+.count-badge.danger {
+  color: #ffffff;
+  background: #9a392c;
+}
+
+.action-queues {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.queue-card {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid #d9ded3;
+  border-radius: 12px 4px 12px 4px;
+  color: #3c4941;
+  background: #ffffff;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.queue-card span {
+  font-size: 0.8rem;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.queue-card strong {
+  color: #26332b;
+  font-size: 1.8rem;
+}
+
+.queue-card.attention {
+  border-color: #e1b7ae;
+  background: #fff6f3;
+}
+
+.queue-card.attention strong {
+  color: #9a392c;
+}
+
+.escalation-list {
+  display: grid;
+  gap: 10px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.escalation-row {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #e0e5dc;
+  border-radius: 7px;
+  background: #fafbf8;
+}
+
+.escalation-row.open {
+  border-left: 4px solid #9a392c;
+  background: #fff9f7;
+}
+
+.escalation-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.escalation-summary strong {
+  color: #26332b;
+}
+
+.escalation-summary p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #65716a;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.escalation-summary p .status-pill {
+  padding: 3px 8px;
+  font-size: 0.7rem;
+}
+
+.resolve-form textarea {
+  min-height: 70px;
+  font-family: inherit;
+}
+
 @media (max-width: 1100px) {
   .auth-page {
     grid-template-columns: 1fr;
@@ -1098,11 +1418,17 @@ legend {
   .field-grid.three,
   .check-grid,
   .detail-grid,
+  .job-progress,
   .decline-form {
     grid-template-columns: 1fr;
   }
 
   .satellite-message-row {
+    grid-template-columns: 1fr;
+  }
+
+  .action-queues,
+  .escalation-summary {
     grid-template-columns: 1fr;
   }
 

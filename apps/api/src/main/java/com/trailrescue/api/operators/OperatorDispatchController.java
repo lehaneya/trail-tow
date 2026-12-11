@@ -85,6 +85,7 @@ public class OperatorDispatchController {
 			@NotNull Instant capturedAt) {
 	}
 
-	public record LocationResponse(double latitude, double longitude, double accuracyMeters, Instant capturedAt) {
+	public record LocationResponse(double latitude, double longitude, double accuracyMeters, Instant capturedAt,
+			boolean applied) {
 	}
 }

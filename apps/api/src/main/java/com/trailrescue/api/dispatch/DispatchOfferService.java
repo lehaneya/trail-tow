@@ -118,7 +118,20 @@ public class DispatchOfferService {
 				Map.of("jobId", offer.jobId().toString(), "reasonCode", reason), now));
 	}
 
+	/**
+	 * Lock order for every job-mutating path is: job row first, then offers/attempts. Rider/operator cancel,
+	 * progress and the dispatch processor follow the same order, so accept/decline cannot deadlock with them.
+	 */
 	private LockedOffer lockOffer(UUID userId, UUID offerId) {
+		UUID jobId = jdbc.query("""
+				select d.job_id from dispatch_offers d
+				join operators o on o.id = d.operator_id
+				where d.id = :offerId and o.user_id = :userId
+				""", Map.of("offerId", offerId, "userId", userId), (rs, row) -> rs.getObject(1, UUID.class))
+				.stream().findFirst()
+				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND",
+						"Dispatch offer was not found."));
+		jobRepository.lockStatus(jobId);
 		return jdbc.query("""
 				select d.id, d.job_id, d.operator_id, d.status, d.distance_m, d.sent_at, d.expires_at
 				from dispatch_offers d

@@ -7,6 +7,7 @@ import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -25,7 +26,11 @@ public class TwilioSatelliteSmsSender implements SatelliteSmsSender {
 		requireConfigured(properties.accountSid(), "TRAILRESCUE_TWILIO_ACCOUNT_SID");
 		requireConfigured(properties.authToken(), "TRAILRESCUE_TWILIO_AUTH_TOKEN");
 		requireConfigured(properties.fromNumber(), "TRAILRESCUE_TWILIO_FROM_NUMBER");
+		SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+		requestFactory.setConnectTimeout(properties.connectTimeout());
+		requestFactory.setReadTimeout(properties.readTimeout());
 		this.restClient = restClientBuilder
+				.requestFactory(requestFactory)
 				.baseUrl(TWILIO_API_URL)
 				.defaultHeader("Authorization", "Basic " + basicAuth(properties.accountSid(), properties.authToken()))
 				.build();

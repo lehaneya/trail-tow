@@ -102,7 +102,10 @@ public class JobTransitionService {
 		transitions.put(JobStatus.OFFERED,
 				Set.of(JobStatus.ACCEPTED, JobStatus.DISPATCHING, JobStatus.NO_OPERATOR_AVAILABLE,
 						JobStatus.CANCELLED));
-		transitions.put(JobStatus.ACCEPTED, Set.of(JobStatus.CANCELLED));
+		transitions.put(JobStatus.ACCEPTED,
+				Set.of(JobStatus.EN_ROUTE, JobStatus.ARRIVED, JobStatus.CANCELLED));
+		transitions.put(JobStatus.EN_ROUTE, Set.of(JobStatus.ARRIVED, JobStatus.CANCELLED));
+		transitions.put(JobStatus.ARRIVED, Set.of(JobStatus.COMPLETED, JobStatus.CANCELLED));
 		transitions.put(JobStatus.NO_OPERATOR_AVAILABLE, Set.of(JobStatus.CANCELLED));
 		return transitions;
 	}

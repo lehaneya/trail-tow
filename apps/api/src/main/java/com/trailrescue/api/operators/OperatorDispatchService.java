@@ -93,7 +93,7 @@ public class OperatorDispatchService {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATOR_LOCATION",
 					"capturedAt is outside the accepted range.");
 		}
-		jdbc.update("""
+		int applied = jdbc.update("""
 				insert into operator_locations
 				    (operator_id, location, accuracy_m, captured_at, updated_at)
 				values (
@@ -105,7 +105,7 @@ public class OperatorDispatchService {
 				    accuracy_m = excluded.accuracy_m,
 				    captured_at = excluded.captured_at,
 				    updated_at = excluded.updated_at
-				where operator_locations.captured_at <= excluded.captured_at
+				where operator_locations.captured_at < excluded.captured_at
 				""", new MapSqlParameterSource()
 				.addValue("operatorId", operatorId)
 				.addValue("longitude", request.longitude())
@@ -113,8 +113,9 @@ public class OperatorDispatchService {
 				.addValue("accuracy", request.accuracyMeters())
 				.addValue("capturedAt", java.sql.Timestamp.from(request.capturedAt()))
 				.addValue("now", java.sql.Timestamp.from(now)));
+		// applied=false: a location with an equal or newer capturedAt is already stored; this one was ignored.
 		return new LocationResponse(request.latitude(), request.longitude(), request.accuracyMeters(),
-				request.capturedAt());
+				request.capturedAt(), applied > 0);
 	}
 
 	private ServiceZoneResponse saveZone(UUID zoneId, UUID operatorId, ServiceZoneRequest request, boolean update) {

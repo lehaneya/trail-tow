@@ -69,6 +69,22 @@ public class JobController {
 		return jobService.cancel(userId(jwt), jobId, isRider(authentication), request.reason());
 	}
 
+	@PostMapping("/v1/operator/jobs/{jobId}/en-route")
+	public JobView markEnRoute(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID jobId) {
+		return jobService.progress(userId(jwt), jobId, JobStatus.EN_ROUTE, null);
+	}
+
+	@PostMapping("/v1/operator/jobs/{jobId}/arrived")
+	public JobView markArrived(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID jobId) {
+		return jobService.progress(userId(jwt), jobId, JobStatus.ARRIVED, null);
+	}
+
+	@PostMapping("/v1/operator/jobs/{jobId}/complete")
+	public JobView complete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID jobId,
+			@Valid @RequestBody(required = false) CompleteJobRequest request) {
+		return jobService.progress(userId(jwt), jobId, JobStatus.COMPLETED, request == null ? null : request.notes());
+	}
+
 	private static UUID userId(Jwt jwt) {
 		return UUID.fromString(jwt.getSubject());
 	}
@@ -95,6 +111,9 @@ public class JobController {
 	}
 
 	public record JobStatusResponse(UUID jobId, String publicReference, JobStatus status) {
+	}
+
+	public record CompleteJobRequest(@Size(max = 500) String notes) {
 	}
 
 	public record CancelJobRequest(@NotBlank @Size(max = 80) String reason) {

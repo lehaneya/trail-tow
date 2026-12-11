@@ -1,10 +1,11 @@
 package com.trailrescue.api.dispatch;
 
 import java.time.Instant;
-import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.trailrescue.api.jobs.SituationType;
@@ -18,10 +19,42 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class DispatchRepository {
 
-	private final NamedParameterJdbcTemplate jdbc;
+	private static final Set<OperatorCapability> FULLY_EQUIPPED = EnumSet.of(
+			OperatorCapability.RECOVER_MOTORCYCLE,
+			OperatorCapability.RECOVER_ATV,
+			OperatorCapability.RECOVER_UTV,
+			OperatorCapability.RECOVER_FOUR_BY_FOUR,
+			OperatorCapability.HAS_WINCH);
 
-	public DispatchRepository(NamedParameterJdbcTemplate jdbc) {
+	private final NamedParameterJdbcTemplate jdbc;
+	private final DispatchProperties properties;
+
+	public DispatchRepository(NamedParameterJdbcTemplate jdbc, DispatchProperties properties) {
 		this.jdbc = jdbc;
+		this.properties = properties;
+	}
+
+	/**
+	 * Starts automatic dispatch for a newly created job. The attempt is due immediately and escalates
+	 * once {@code trailrescue.dispatch.dispatch-deadline} elapses without an accepted offer.
+	 * Idempotent: a job has at most one dispatch attempt.
+	 */
+	public boolean createAttempt(UUID jobId, Instant now) {
+		return jdbc.update("""
+				insert into dispatch_attempts
+				    (id, job_id, status, deadline_at, next_action_at, created_at, updated_at)
+				values (:id, :jobId, 'ACTIVE', :deadline, :now, :now, :now)
+				on conflict (job_id) do nothing
+				""", new MapSqlParameterSource()
+				.addValue("id", UUID.randomUUID())
+				.addValue("jobId", jobId)
+				.addValue("deadline", java.sql.Timestamp.from(now.plus(properties.dispatchDeadline())))
+				.addValue("now", java.sql.Timestamp.from(now))) > 0;
+	}
+
+	public Optional<String> findAttemptStatus(UUID jobId) {
+		return jdbc.query("select status from dispatch_attempts where job_id = :jobId", Map.of("jobId", jobId),
+				(rs, row) -> rs.getString(1)).stream().findFirst();
 	}
 
 	public List<UUID> findDueAttemptIds(Instant now, int limit) {
@@ -32,6 +65,18 @@ public class DispatchRepository {
 				limit :limit
 				""", Map.of("now", java.sql.Timestamp.from(now), "limit", limit),
 				(rs, row) -> rs.getObject(1, UUID.class));
+	}
+
+	/**
+	 * Locks the job row owning an attempt without waiting. Returns false if the attempt is gone or the job
+	 * row is currently locked by another transaction.
+	 */
+	public boolean tryLockJobForAttempt(UUID attemptId) {
+		return !jdbc.query("""
+				select j.id from jobs j
+				where j.id = (select a.job_id from dispatch_attempts a where a.id = :id)
+				for update skip locked
+				""", Map.of("id", attemptId), (rs, row) -> rs.getObject(1, UUID.class)).isEmpty();
 	}
 
 	public Optional<Attempt> lockAttempt(UUID attemptId) {
@@ -71,7 +116,8 @@ public class DispatchRepository {
 				""", Map.of("jobId", jobId), (rs, row) -> new JobMatching(
 				VehicleType.valueOf(rs.getString("vehicle_type")),
 				SituationType.valueOf(rs.getString("situation_type")))).stream().findFirst().orElseThrow();
-		List<String> capabilities = requiredCapabilities(matching).stream().map(Enum::name).toList();
+		List<String> capabilities = requiredCapabilities(matching.vehicleType(), matching.situationType()).stream()
+				.map(Enum::name).toList();
 		MapSqlParameterSource parameters = new MapSqlParameterSource()
 				.addValue("jobId", jobId)
 				.addValue("freshAfter", java.sql.Timestamp.from(freshAfter))
@@ -108,7 +154,7 @@ public class DispatchRepository {
 				  and not exists (
 				    select 1 from jobs active_job
 				    where active_job.operator_id = o.id
-				      and active_job.status in ('ACCEPTED')
+				      and active_job.status in ('ACCEPTED', 'EN_ROUTE', 'ARRIVED')
 				  )
 				  and not exists (
 				    select 1 from dispatch_offers active_offer
@@ -162,22 +208,32 @@ public class DispatchRepository {
 	public void createEscalation(UUID jobId, Instant now) {
 		jdbc.update("""
 				insert into dispatch_escalations
-				    (id, job_id, escalation_type, status, created_at)
-				values (:id, :jobId, 'NO_OPERATOR_AVAILABLE', 'OPEN', :now)
+				    (id, job_id, escalation_type, status, created_at, satellite_message_id)
+				values (:id, :jobId, 'NO_OPERATOR_AVAILABLE', 'OPEN', :now,
+				    (select sm.id from satellite_messages sm where sm.job_id = :jobId order by sm.created_at limit 1))
 				on conflict (job_id, escalation_type) do nothing
 				""", Map.of("id", UUID.randomUUID(), "jobId", jobId, "now", java.sql.Timestamp.from(now)));
 	}
 
-	private static List<OperatorCapability> requiredCapabilities(JobMatching matching) {
-		List<OperatorCapability> capabilities = new ArrayList<>();
-		capabilities.add(switch (matching.vehicleType()) {
-			case MOTORCYCLE, DIRT_BIKE -> OperatorCapability.RECOVER_MOTORCYCLE;
-			case ATV -> OperatorCapability.RECOVER_ATV;
-			case UTV -> OperatorCapability.RECOVER_UTV;
-			case FOUR_BY_FOUR -> OperatorCapability.RECOVER_FOUR_BY_FOUR;
-			case OTHER -> throw new IllegalArgumentException("OTHER cannot be automatically matched");
-		});
-		if (matching.situationType() == SituationType.STUCK || matching.situationType() == SituationType.ROLLOVER) {
+	/**
+	 * Capabilities an operator must hold, all of them, to be offered the job.
+	 * <ul>
+	 * <li>OTHER vehicle (satellite/admin jobs without safe inference): fully equipped, i.e. every
+	 * MOTORCYCLE/ATV/UTV/FOUR_BY_FOUR recovery capability plus HAS_WINCH.</li>
+	 * <li>OTHER, STUCK or ROLLOVER situation: the vehicle's recovery capability plus HAS_WINCH.</li>
+	 * </ul>
+	 */
+	static Set<OperatorCapability> requiredCapabilities(VehicleType vehicleType, SituationType situationType) {
+		Set<OperatorCapability> capabilities = EnumSet.noneOf(OperatorCapability.class);
+		switch (vehicleType) {
+			case MOTORCYCLE, DIRT_BIKE -> capabilities.add(OperatorCapability.RECOVER_MOTORCYCLE);
+			case ATV -> capabilities.add(OperatorCapability.RECOVER_ATV);
+			case UTV -> capabilities.add(OperatorCapability.RECOVER_UTV);
+			case FOUR_BY_FOUR -> capabilities.add(OperatorCapability.RECOVER_FOUR_BY_FOUR);
+			case OTHER -> capabilities.addAll(FULLY_EQUIPPED);
+		}
+		if (situationType == SituationType.STUCK || situationType == SituationType.ROLLOVER
+				|| situationType == SituationType.OTHER) {
 			capabilities.add(OperatorCapability.HAS_WINCH);
 		}
 		return capabilities;

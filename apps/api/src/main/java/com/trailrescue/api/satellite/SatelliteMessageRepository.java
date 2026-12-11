@@ -57,6 +57,38 @@ public class SatelliteMessageRepository {
 				parameters, (rs, row) -> mapMessage(rs));
 	}
 
+	/**
+	 * Transaction-scoped advisory lock keyed by sender, serializing intake limit checks for one sender.
+	 */
+	public void lockSender(String sender) {
+		jdbc.query("select pg_advisory_xact_lock(hashtext(:key))", Map.of("key", "satellite-sender:" + sender),
+				(rs, row) -> null);
+	}
+
+	public int countOpenJobsForSender(String sender) {
+		Integer count = jdbc.queryForObject("""
+				select count(distinct j.id)
+				from satellite_messages sm
+				join jobs j on j.id = sm.job_id
+				where sm.sender = :sender
+				  and j.status in ('REQUESTED', 'DISPATCHING', 'OFFERED', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED',
+				                   'NO_OPERATOR_AVAILABLE', 'MANUAL_DISPATCH')
+				""", Map.of("sender", sender), Integer.class);
+		return count == null ? 0 : count;
+	}
+
+	public int countMessagesFromSenderSince(String sender, Instant since) {
+		Integer count = jdbc.queryForObject("""
+				select count(*) from satellite_messages where sender = :sender and created_at >= :since
+				""", Map.of("sender", sender, "since", java.sql.Timestamp.from(since)), Integer.class);
+		return count == null ? 0 : count;
+	}
+
+	public Optional<String> findJobStatus(UUID jobId) {
+		return jdbc.query("select status from jobs where id = :id", Map.of("id", jobId),
+				(rs, row) -> rs.getString(1)).stream().findFirst();
+	}
+
 	public UUID insertMessage(String provider, String providerMessageId, String sender, String recipient,
 			String rawBody, String rawPayloadJson, ParsedCoordinate coordinate, String parseStatus,
 			String parseError, Instant now) {
@@ -128,8 +160,13 @@ public class SatelliteMessageRepository {
 		return jobId;
 	}
 
-	public void attachJob(UUID messageId, UUID jobId, ParsedCoordinate coordinate, String status, Instant now) {
-		jdbc.update("""
+	/**
+	 * Links the message to a job only if it is still linked to {@code expectedJobId} (null for unlinked), so
+	 * concurrent create/recreate requests cannot both succeed.
+	 */
+	public boolean attachJob(UUID messageId, UUID expectedJobId, UUID jobId, ParsedCoordinate coordinate,
+			String status, Instant now) {
+		return jdbc.update("""
 				update satellite_messages
 				set job_id = :jobId,
 				    parse_status = :status,
@@ -137,15 +174,16 @@ public class SatelliteMessageRepository {
 				    parsed_location = st_setsrid(st_makepoint(:longitude, :latitude), 4326)::geography,
 				    parse_confidence = :confidence,
 				    parsed_at = :now
-				where id = :messageId and job_id is null
+				where id = :messageId and job_id is not distinct from cast(:expectedJobId as uuid)
 				""", new MapSqlParameterSource()
 				.addValue("messageId", messageId)
+				.addValue("expectedJobId", expectedJobId)
 				.addValue("jobId", jobId)
 				.addValue("status", status)
 				.addValue("longitude", coordinate.longitude())
 				.addValue("latitude", coordinate.latitude())
 				.addValue("confidence", coordinate.confidence())
-				.addValue("now", java.sql.Timestamp.from(now)));
+				.addValue("now", java.sql.Timestamp.from(now))) > 0;
 	}
 
 	private Optional<SatelliteMessageView> queryOne(String sql, Map<String, ?> parameters) {

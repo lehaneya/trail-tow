@@ -79,7 +79,39 @@ export type JobView = {
   } | null;
   requestedAt: string;
   acceptedAt: string | null;
+  enRouteAt: string | null;
+  arrivedAt: string | null;
+  completedAt: string | null;
+  completionNotes: string | null;
   operatorId: string | null;
+  /**
+   * Assigned-operator progress. The API returns it only to the job's own rider while the job is
+   * ACCEPTED, EN_ROUTE or ARRIVED; it is null in every other state.
+   */
+  tracking: JobTracking | null;
+};
+
+/** Rounded by the API to 3 decimals (~100 m) for privacy. Display only as an approximate point. */
+export type OperatorLocation = {
+  latitude: number;
+  longitude: number;
+  /** Always null from the API; do not display or depend on it. */
+  accuracyMeters: null;
+  capturedAt: string;
+};
+
+export type JobTracking = {
+  operatorDisplayName: string;
+  operatorPhone: string;
+  latestLocation: OperatorLocation | null;
+  /**
+   * True when no usable location exists. latestLocation is non-null only when it is fresh and was
+   * captured at or after acceptedAt; otherwise it is null, stale is true and etaMinutes is null.
+   */
+  stale: boolean;
+  /** Straight-line estimate rounded to 5-minute steps; null when stale or missing. */
+  etaMinutes: number | null;
+  etaApproximate: boolean;
 };
 
 export type CreateRescueResponse = {

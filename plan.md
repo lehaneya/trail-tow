@@ -10,17 +10,19 @@ Started: 2026-06-20
 
 ## Active Goal
 
-Close Phase 1, Milestone 3 verification and prepare Phase 1, Milestone 4A:
+Finish Phase 1, Milestone 4A sign-off, then plan Milestone 4B:
 
-- refresh Milestone 3 release evidence across API, web, mobile, and infrastructure checks
-- resolve the satellite dispatch decision for valid-coordinate messages that lack safe vehicle/situation inference
-- define the next vertical slice: accepted job operations, tracking, and completion
+- Milestone 3 closeout verified on 2026-12-10 and committed as the baseline (`5a3b9a8`).
+- Milestone 4A is implemented and passes every automated gate (2026-12-11); the manual end-to-end run-through (below) is still outstanding.
+- Milestone 4B candidate: verified rider satellite devices (`rider_satellite_contacts`) so verified senders can auto-dispatch, after collecting real Garmin inReach samples (ADR-0010).
 
 ## Next Milestone Plan
 
 ### Phase 1, Milestone 4A: Accepted Job Operations, Tracking, And Completion
 
-Status: Planned; blocked by Milestone 3 closeout verification refresh.
+Status: Implemented 2026-12-11; all automated gates pass; manual end-to-end run-through pending. TrailRescue has never been deployed, so rollout notes below apply to the first deployment.
+
+Decisions made 2026-12-10/11 (ADR-0010): operator returns to `ONLINE` on completion; polling only; straight-line approximate ETA (no maps provider); `ACCEPTED -> ARRIVED` is allowed; satellite jobs wait for admin dispatch confirmation (no unattended auto-dispatch) and `OTHER` vehicles go only to fully equipped operators; rider sees operator location only when fresh, post-acceptance, rounded to about 100 m; operator sees rider contact only while the job is active; completion evidence/photos deferred.
 
 User outcome:
 
@@ -58,7 +60,7 @@ Assumptions:
 Acceptance criteria:
 
 - Assigned operator can idempotently mark accepted jobs `EN_ROUTE`, `ARRIVED`, then `COMPLETED`.
-- Backward or skipped invalid transitions return stable `409` errors.
+- Backward or skipped invalid transitions return stable `409` errors (`ACCEPTED -> ARRIVED` is an allowed shortcut for nearby operators).
 - Non-assigned operators and unrelated riders cannot read tracking or mutate job progress.
 - Rider can cancel through accepted, en route, and arrived states with audited status history.
 - Every progress and completion transition records status history and an audit event.
@@ -304,6 +306,23 @@ Implementation evidence required before marking complete:
 - [x] Add admin satellite message log web screen.
 - [x] Add failed parse detail and manual job creation web screen.
 
+### Phase 1, Milestone 4A
+
+- [x] Add Flyway `V8` (progress timestamps, completion notes, active-job index), `V9` (sender index), `V10` (escalation resolution).
+- [x] Add `EN_ROUTE`, `ARRIVED`, `COMPLETED` transitions with idempotent retries, history, and audit.
+- [x] Add operator en-route, arrived, and complete endpoints; release operator to `ONLINE` on completion/cancel.
+- [x] Extend rider/operator cancellation through `ARRIVED`.
+- [x] Add rider tracking (operator name, phone, approximate location, freshness, straight-line ETA) with privacy limits.
+- [x] Add admin job list/detail with timeline, dispatch confirmation, and cancel.
+- [x] Add admin escalation list/resolve and satellite job recreation after operator cancel.
+- [x] Add per-sender satellite limits (`HELD` messages) and SMS-after-commit delivery with Twilio timeouts.
+- [x] Fix accept/cancel lock-order deadlock; map lock failures to `409 CONCURRENT_UPDATE`.
+- [x] Add operator web progress, completion, cancel, and 30-second location sharing.
+- [x] Add admin web escalations, awaiting-dispatch queue, job detail/timeline, dispatch, and cancel.
+- [x] Add rider mobile en route/arrived/completed states, operator contact, approximate location, ETA, and cancel.
+- [ ] Manual end-to-end run-through: rider request -> dispatch -> accept -> en route -> arrived -> complete; satellite SMS -> admin dispatch -> accept -> operator cancel -> escalation -> recreate.
+- [ ] Device checks on iOS/Android (call and map links, banner layout, background/foreground polling).
+
 ## Verification Log
 
 ### 2026-06-20
@@ -386,6 +405,13 @@ Implementation evidence required before marking complete:
 - `npm run mobile:typecheck` and `npm run mobile:config` passed.
 - Local JDK is 25; the project targets Java 21 and built without issue.
 
+### 2026-12-11 (Milestone 4A)
+
+- `TRAILRESCUE_POSTGIS_TEST_URL=jdbc:postgresql://localhost:55432/trailrescue_test npm run api:package` passed: 76 tests, 0 failures, 0 skipped (Milestone 4A suite 11, Milestone 4A concurrency suite 6, satellite suite 18, Milestone 2 suite 4, ETA tests 9, plus existing suites).
+- `npm run web:lint`, `npm run web:build`, `npm run mobile:typecheck`, `npm run mobile:config`, `docker compose -f infra/docker-compose.yml config`, and `git diff --check` passed.
+- QA, security, and final code reviews ran on 2026-12-10/11; all confirmed findings were fixed and reverified. Web and mobile have no automated test harness, so client behavior is covered only by type/lint/build checks until the manual run-through.
+- V8 was migrated over seeded Milestone 3 data and its duplicate-active-job guard was exercised in a scratch database by QA.
+
 ## Notes And Decisions
 
 - Backend will start as a modular monolith under `apps/api`.
@@ -396,6 +422,7 @@ Implementation evidence required before marking complete:
 - Local API development runs with the explicit `local` Spring profile; staging and production must set a high-entropy `TRAILRESCUE_JWT_SECRET`.
 - Phase 1, Milestone 2 PostGIS dispatch tests require `TRAILRESCUE_POSTGIS_TEST_URL`; CI/release gates should provision PostGIS so these tests do not silently skip.
 - Phase 1, Milestone 3 satellite PostGIS tests also require `TRAILRESCUE_POSTGIS_TEST_URL`.
-- Satellite-origin valid-coordinate jobs currently use `OTHER` vehicle and situation values and do not start automatic dispatch until parser fixtures can safely infer dispatch attributes or an admin supplies them.
+- Satellite-origin valid-coordinate jobs use `OTHER` vehicle and situation values and wait in the admin awaiting-dispatch queue (`POST /v1/admin/jobs/{jobId}/dispatch`); an `OTHER` vehicle is offered only to fully equipped operators. Inbound senders are limited per sender (`trailrescue.satellite.*`). Verified-sender auto-dispatch is planned for Milestone 4B (ADR-0010).
 - Twilio inbound SMS requires `TRAILRESCUE_TWILIO_AUTH_TOKEN`; a missing token causes signature validation to reject webhook requests.
+- Milestone 4A open follow-ups (not blockers while undeployed): no outbox sweeper for SMS left `PENDING`/`SENDING` after a crash; after-commit Twilio sends run on the request thread (up to about 15 s when Twilio is slow); held follow-up messages from a sender with an open job raise no alert; jobs waiting for admin dispatch have no deadline or alert; `LoggingSatelliteSmsSender` logs phone numbers and bodies and must never be the production provider; no web/mobile automated tests.
 - Twilio outbound SMS uses the logging sender by default. Set `TRAILRESCUE_TWILIO_SMS_PROVIDER=twilio`, `TRAILRESCUE_TWILIO_ACCOUNT_SID`, `TRAILRESCUE_TWILIO_AUTH_TOKEN`, and `TRAILRESCUE_TWILIO_FROM_NUMBER` for real delivery.

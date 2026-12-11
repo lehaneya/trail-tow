@@ -106,3 +106,19 @@ Rationale:
 - Avoids double-acceptance race conditions during the pilot.
 - Can evolve to batched or broadcast offers later.
 
+
+## ADR-0010: Milestone 4A Job Progress, Tracking, And Satellite Dispatch
+
+Status: Accepted (2026-12-10)
+
+Decision:
+- Job lifecycle after acceptance is `ACCEPTED -> EN_ROUTE -> ARRIVED -> COMPLETED`; `ACCEPTED -> ARRIVED` is allowed for operators who are already nearby.
+- On completion or cancellation, a `BUSY` assigned operator returns to `ONLINE` automatically.
+- Clients poll for status and tracking; realtime transport is deferred.
+- Rider ETA is a straight-line estimate (haversine distance / configurable assumed speed), labelled approximate. No maps provider in Milestone 4A.
+- Riders see the operator's latest location only while the job is active, only when fresh and captured after acceptance, rounded to about 100 m. Operators see rider contact details only while the job is active.
+- Satellite-origin jobs with `OTHER` vehicle/situation are dispatched only after an admin confirms, and an `OTHER` vehicle is offered only to fully equipped operators. Inbound senders are rate limited per sender.
+
+Rationale:
+- Security review showed the Twilio signature proves Twilio relayed a message, not who sent it, so unattended auto-dispatch would let anyone send operators to an arbitrary location.
+- Verified rider satellite devices (`rider_satellite_contacts`) are planned for Milestone 4B, after real Garmin samples confirm that the sending number is stable per device; verified senders can then auto-dispatch.

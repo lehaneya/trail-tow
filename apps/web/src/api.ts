@@ -52,6 +52,7 @@ export type OperatorProfile = {
 export type ApiErrorBody = {
   code?: string
   message?: string
+  details?: Record<string, string>
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -95,12 +96,14 @@ let refreshInFlight: Promise<AuthSession | null> | null = null
 export class ApiError extends Error {
   code: string
   status: number
+  details: Record<string, string>
 
   constructor(status: number, body: ApiErrorBody) {
     super(body.message ?? 'The request could not be completed.')
     this.name = 'ApiError'
     this.status = status
     this.code = body.code ?? 'REQUEST_FAILED'
+    this.details = body.details ?? {}
   }
 }
 

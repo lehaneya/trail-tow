@@ -52,6 +52,10 @@ class DispatchAttemptProcessor {
 
 	@Transactional
 	public void process(UUID attemptId) {
+		// Lock order: job row first (skip if another request holds it; retried next tick), then attempt/offers.
+		if (!repository.tryLockJobForAttempt(attemptId)) {
+			return;
+		}
 		var attemptOptional = repository.lockAttempt(attemptId);
 		if (attemptOptional.isEmpty()) {
 			return;

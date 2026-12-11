@@ -6,6 +6,8 @@ import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -24,6 +26,21 @@ public class ApiExceptionHandler {
 				.body(new ApiError(
 						exception.getCode(),
 						exception.getMessage(),
+						request.getRequestURI(),
+						Instant.now(),
+						Map.of()));
+	}
+
+	/**
+	 * Deadlock victims, lock timeouts and serialization failures are safe to retry; never surface a 500.
+	 */
+	@ExceptionHandler(PessimisticLockingFailureException.class)
+	ResponseEntity<ApiError> handleConcurrentUpdate(PessimisticLockingFailureException exception,
+			HttpServletRequest request) {
+		return ResponseEntity.status(HttpStatus.CONFLICT)
+				.body(new ApiError(
+						"CONCURRENT_UPDATE",
+						"The resource was updated concurrently. Refresh and retry.",
 						request.getRequestURI(),
 						Instant.now(),
 						Map.of()));

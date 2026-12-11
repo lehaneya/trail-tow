@@ -11,6 +11,22 @@ import {
   type OperatorCapability,
   type OperatorProfile,
 } from './api'
+import { ActiveJobPanel, type LocationSharingState } from './ActiveJobPanel'
+import { AdminEscalationsSection } from './AdminEscalationsSection'
+import { AdminJobsSection, type JobFocusRequest } from './AdminJobsSection'
+import { JobDetails } from './JobDetails'
+import {
+  CONCURRENT_UPDATE_MESSAGE,
+  OPERATOR_NOT_APPROVED_MESSAGE,
+  errorMessage,
+  formatDate,
+  situationTypeOptions,
+  vehicleTypeOptions,
+  humanize,
+  statusClass,
+  type Job,
+  type LoadState,
+} from './jobShared'
 
 const capabilityOptions: { value: OperatorCapability; label: string; group: string }[] = [
   { value: 'RECOVER_MOTORCYCLE', label: 'Motorcycles', group: 'Vehicles recovered' },
@@ -33,31 +49,6 @@ type ServiceZone = {
     coordinates: unknown
   }
   active: boolean
-}
-
-type Job = {
-  jobId: string
-  publicReference: string
-  status: string
-  origin: string
-  vehicleId: string | null
-  vehicleType: string
-  situationType: string
-  notes: string | null
-  location: {
-    latitude: number
-    longitude: number
-    accuracyMeters: number | null
-  }
-  riderContact: {
-    fullName: string
-    phone: string
-    emergencyContactName: string | null
-    emergencyContactPhone: string | null
-  } | null
-  requestedAt: string
-  acceptedAt: string | null
-  operatorId: string | null
 }
 
 type DispatchOffer = {
@@ -84,37 +75,6 @@ type SatelliteMessage = {
   parseConfidence: number | null
   jobId: string | null
   createdAt: string
-}
-
-type VehicleType = 'MOTORCYCLE' | 'ATV' | 'UTV' | 'FOUR_BY_FOUR' | 'DIRT_BIKE' | 'OTHER'
-
-type SituationType =
-  | 'MECHANICAL_BREAKDOWN'
-  | 'STUCK'
-  | 'ROLLOVER'
-  | 'FLAT_TIRE'
-  | 'OUT_OF_FUEL'
-  | 'ACCIDENT'
-  | 'OTHER'
-
-const vehicleTypeOptions: VehicleType[] = ['OTHER', 'ATV', 'UTV', 'FOUR_BY_FOUR', 'MOTORCYCLE', 'DIRT_BIKE']
-
-const situationTypeOptions: SituationType[] = [
-  'OTHER',
-  'MECHANICAL_BREAKDOWN',
-  'STUCK',
-  'ROLLOVER',
-  'FLAT_TIRE',
-  'OUT_OF_FUEL',
-  'ACCIDENT',
-]
-
-type LoadState = 'loading' | 'ready' | 'empty' | 'error'
-
-function errorMessage(error: unknown) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return 'Something went wrong. Please try again.'
 }
 
 function ResetPassword() {
@@ -371,25 +331,9 @@ function ReadinessItem({ complete, label, detail }: { complete: boolean; label: 
   )
 }
 
-function humanize(value: string) {
-  return value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
-}
-
-function formatDate(value: string | null) {
-  if (!value) return 'Not available'
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))
-}
-
 function formatDistance(distanceMeters: number) {
   if (distanceMeters < 1000) return `${distanceMeters} m away`
   return `${(distanceMeters / 1000).toFixed(1)} km away`
-}
-
-function mapUrl(location: Job['location']) {
-  return `https://www.openstreetmap.org/?mlat=${encodeURIComponent(location.latitude)}&mlon=${encodeURIComponent(location.longitude)}#map=15/${encodeURIComponent(location.latitude)}/${encodeURIComponent(location.longitude)}`
 }
 
 function coordinatesFromZone(zone: ServiceZone) {
@@ -434,78 +378,35 @@ function parsePolygonCoordinates(value: string) {
   return points
 }
 
-function JobDetails({ job, accepted }: { job: Job; accepted: boolean }) {
-  return (
-    <div className="job-details">
-      <dl className="detail-grid">
-        <div>
-          <dt>Reference</dt>
-          <dd>{job.publicReference}</dd>
-        </div>
-        <div>
-          <dt>Status</dt>
-          <dd>{humanize(job.status)}</dd>
-        </div>
-        <div>
-          <dt>Vehicle</dt>
-          <dd>{humanize(job.vehicleType)}</dd>
-        </div>
-        <div>
-          <dt>Situation</dt>
-          <dd>{humanize(job.situationType)}</dd>
-        </div>
-        <div>
-          <dt>Requested</dt>
-          <dd>{formatDate(job.requestedAt)}</dd>
-        </div>
-        {accepted && (
-          <div>
-            <dt>Accepted</dt>
-            <dd>{formatDate(job.acceptedAt)}</dd>
-          </div>
-        )}
-      </dl>
-      <div className="job-location">
-        <strong>Recovery location</strong>
-        <p>
-          {job.location.latitude.toFixed(5)}, {job.location.longitude.toFixed(5)}
-          {job.location.accuracyMeters ? ` · ±${Math.round(job.location.accuracyMeters)} m` : ''}
-        </p>
-        <a href={mapUrl(job.location)} rel="noreferrer" target="_blank">Open location in map</a>
-      </div>
-      <div className="job-notes">
-        <strong>Rider notes</strong>
-        <p>{job.notes?.trim() || 'No additional notes were provided.'}</p>
-      </div>
-      {accepted && (
-        <div className="contact-card">
-          <strong>Rider contact</strong>
-          {job.riderContact ? (
-            <>
-              <p>{job.riderContact.fullName}</p>
-              <a href={`tel:${job.riderContact.phone}`}>{job.riderContact.phone}</a>
-              {job.riderContact.emergencyContactName && (
-                <p className="muted">
-                  Emergency contact: {job.riderContact.emergencyContactName}
-                  {job.riderContact.emergencyContactPhone ? ` · ${job.riderContact.emergencyContactPhone}` : ''}
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="muted">Contact details are not available for this job.</p>
-          )}
-        </div>
-      )}
-    </div>
-  )
+const LOCATION_SHARING_INTERVAL_MS = 30_000
+
+type LocationSendResult =
+  | { outcome: 'sent'; message: string; sentAt: number; applied: boolean }
+  | { outcome: 'skipped' | 'access' | 'denied' | 'unsupported' | 'error'; message: string }
+
+function locationSharingFromResult(current: LocationSharingState, result: LocationSendResult): LocationSharingState {
+  switch (result.outcome) {
+    case 'sent':
+      return { status: 'sent', lastSentAt: result.sentAt, message: '' }
+    case 'skipped':
+    case 'access':
+      return current
+    default:
+      return { ...current, status: result.outcome, message: result.message }
+  }
+}
+
+const satelliteParseErrorLabels: Record<string, string> = {
+  SENDER_HAS_OPEN_JOB: 'Sender already has an open job',
+  RATE_LIMITED: 'Sender rate limited',
+}
+
+function describeParseError(parseError: string) {
+  return satelliteParseErrorLabels[parseError] ?? humanize(parseError)
 }
 
 function satelliteMapUrl(location: NonNullable<SatelliteMessage['parsedLocation']>) {
   return `https://www.openstreetmap.org/?mlat=${encodeURIComponent(location.latitude)}&mlon=${encodeURIComponent(location.longitude)}#map=15/${encodeURIComponent(location.latitude)}/${encodeURIComponent(location.longitude)}`
-}
-
-function statusClass(status: string) {
-  return status.toLowerCase().replaceAll('_', '-')
 }
 
 function AdminDashboard({
@@ -515,7 +416,12 @@ function AdminDashboard({
   session: AuthSession
   onSignedOut: () => void
 }) {
-  const [filter, setFilter] = useState<'FAILED' | 'ALL'>('FAILED')
+  const [filter, setFilter] = useState<'FAILED' | 'HELD' | 'ALL'>('FAILED')
+  const [createdJobId, setCreatedJobId] = useState<string | null>(null)
+  const [jobFocus, setJobFocus] = useState<JobFocusRequest | null>(null)
+  const [awaitingDispatchCount, setAwaitingDispatchCount] = useState<number | null>(null)
+  const [linkedJob, setLinkedJob] = useState<{ jobId: string; status: string } | null>(null)
+  const pendingMessageFocus = useRef<string | null>(null)
   const [messages, setMessages] = useState<SatelliteMessage[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
@@ -553,11 +459,17 @@ function AdminDashboard({
       const params = new URLSearchParams({ limit: '50' })
       if (filter !== 'ALL') params.set('status', filter)
       const loaded = await apiRequest<SatelliteMessage[]>(`/v1/admin/satellite-messages?${params.toString()}`)
+      const focusId = pendingMessageFocus.current
+      pendingMessageFocus.current = null
       setMessages(loaded)
       setSelectedId((current) => {
+        if (focusId && loaded.some((message) => message.id === focusId)) return focusId
         if (current && loaded.some((message) => message.id === current)) return current
         return loaded[0]?.id ?? null
       })
+      if (focusId && !loaded.some((message) => message.id === focusId)) {
+        setLoadError('That satellite message is not among the latest 50 messages, so it cannot be shown here.')
+      }
       setLoadState(loaded.length ? 'ready' : 'empty')
     } catch (requestError) {
       if (!handleAccessError(requestError)) {
@@ -575,9 +487,34 @@ function AdminDashboard({
     return () => window.clearTimeout(timeoutId)
   }, [accessState, loadMessages])
 
+  // Look up the linked job's status so a message whose job was cancelled can be relinked to a new job.
+  const selectedLinkedJobId = selectedMessage?.jobId ?? null
+  useEffect(() => {
+    if (!selectedLinkedJobId || accessState !== 'allowed') return
+    let stopped = false
+    const run = async () => {
+      try {
+        const job = await apiRequest<{ jobId: string; status: string }>(`/v1/admin/jobs/${encodeURIComponent(selectedLinkedJobId)}`)
+        if (!stopped) setLinkedJob({ jobId: selectedLinkedJobId, status: job.status })
+      } catch (requestError) {
+        if (stopped || handleAccessError(requestError)) return
+        // Leave relinking unavailable when the job status cannot be confirmed.
+        setLinkedJob({ jobId: selectedLinkedJobId, status: 'UNKNOWN' })
+      }
+    }
+    void run()
+    return () => {
+      stopped = true
+    }
+  }, [accessState, handleAccessError, selectedLinkedJobId])
+
+  const linkedJobStatus = selectedLinkedJobId && linkedJob?.jobId === selectedLinkedJobId ? linkedJob.status : null
+  const canRelinkSelected = Boolean(selectedLinkedJobId) && linkedJobStatus === 'CANCELLED'
+
   async function createManualJob(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selectedMessage || selectedMessage.jobId) return
+    if (!selectedMessage || (selectedMessage.jobId && !canRelinkSelected)) return
+    const relinking = Boolean(selectedMessage.jobId)
 
     const form = new FormData(event.currentTarget)
     const latitude = Number(form.get('latitude'))
@@ -585,6 +522,7 @@ function AdminDashboard({
     setBusy(true)
     setFormError('')
     setNotice('')
+    setCreatedJobId(null)
 
     try {
       if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
@@ -609,16 +547,49 @@ function AdminDashboard({
       )
       setMessages((current) => current.map((message) => message.id === updated.id ? updated : message))
       setSelectedId(updated.id)
-      setNotice('Manual satellite job created.')
+      setNotice(relinking
+        ? 'A new job was created from this message and the message was relinked to it. It is now awaiting admin dispatch confirmation in the Jobs section.'
+        : 'Manual satellite job created. It is now awaiting admin dispatch confirmation in the Jobs section.')
+      setCreatedJobId(updated.jobId)
+      if (updated.jobId) focusJob(updated.jobId, false)
     } catch (requestError) {
       if (requestError instanceof Error && !(requestError instanceof ApiError)) {
         setFormError(requestError.message)
+      } else if (requestError instanceof ApiError && requestError.code === 'CONCURRENT_UPDATE') {
+        await loadMessages()
+        setFormError(CONCURRENT_UPDATE_MESSAGE)
+      } else if (requestError instanceof ApiError && requestError.code === 'SATELLITE_MESSAGE_JOB_EXISTS') {
+        await loadMessages()
+        setFormError('This message is already linked to an active job (someone else may have just created one). The message list was refreshed.')
       } else if (!handleAccessError(requestError)) {
         setFormError(errorMessage(requestError))
       }
     } finally {
       setBusy(false)
     }
+  }
+
+  function focusJob(jobId: string, scroll = true) {
+    setJobFocus((current) => ({ jobId, nonce: (current?.nonce ?? 0) + 1 }))
+    if (scroll) document.getElementById('job-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function showAwaitingDispatch() {
+    setJobFocus((current) => ({ jobId: null, nonce: (current?.nonce ?? 0) + 1 }))
+    document.getElementById('jobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function focusSatelliteMessage(messageId: string) {
+    pendingMessageFocus.current = messageId
+    setSelectedId(messageId)
+    setNotice('')
+    setFormError('')
+    if (filter !== 'ALL') {
+      setFilter('ALL')
+    } else {
+      void loadMessages()
+    }
+    document.getElementById('message-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   async function signOut() {
@@ -654,12 +625,15 @@ function AdminDashboard({
         <div>
           <p className="brand-mark small">TR</p>
           <p className="eyebrow">Admin console</p>
-          <h1>Satellite intake</h1>
+          <h1>Operations</h1>
         </div>
-        <nav>
-          <a className="active" href="#satellite-log">Message log</a>
+        <nav aria-label="Admin sections">
+          <a className="active" href="#escalations">Escalations</a>
+          <a href="#satellite-log">Satellite log</a>
           <a href="#message-detail">Review detail</a>
           <a href="#manual-recovery">Manual recovery</a>
+          <a href="#jobs">Jobs</a>
+          <a href="#job-detail">Job detail</a>
         </nav>
         <div className="sidebar-account">
           <span>{session.user.email}</span>
@@ -668,6 +642,14 @@ function AdminDashboard({
       </aside>
 
       <section className="portal-content admin-content">
+        <AdminEscalationsSection
+          awaitingDispatchCount={awaitingDispatchCount}
+          handleAccessError={handleAccessError}
+          onOpenAwaitingDispatch={showAwaitingDispatch}
+          onOpenJob={(jobId) => focusJob(jobId)}
+          onOpenSatelliteMessage={focusSatelliteMessage}
+        />
+
         <header className="portal-header" id="satellite-log">
           <div>
             <p className="eyebrow">Satellite operations</p>
@@ -679,7 +661,18 @@ function AdminDashboard({
         </header>
 
         {loadError && <p className="form-error banner" role="alert">{loadError}</p>}
-        {notice && <p className="success-message banner">{notice}</p>}
+        <div aria-live="polite">
+          {notice && (
+            <div className="success-message banner">
+              <p>{notice}</p>
+              {createdJobId && (
+                <button className="text-button" onClick={() => focusJob(createdJobId)} type="button">
+                  Review and dispatch the new job
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         <section className="admin-grid">
           <article className="form-panel message-log-panel">
@@ -688,13 +681,18 @@ function AdminDashboard({
                 <p className="eyebrow">Inbound log</p>
                 <h3>Satellite messages</h3>
               </div>
-              <div className="filter-tabs" aria-label="Satellite message filter">
-                <button className={filter === 'FAILED' ? 'active' : ''} onClick={() => setFilter('FAILED')} type="button">
-                  Failed
-                </button>
-                <button className={filter === 'ALL' ? 'active' : ''} onClick={() => setFilter('ALL')} type="button">
-                  All
-                </button>
+              <div className="filter-tabs three" role="group" aria-label="Satellite message filter">
+                {(['FAILED', 'HELD', 'ALL'] as const).map((option) => (
+                  <button
+                    aria-pressed={filter === option}
+                    className={filter === option ? 'active' : ''}
+                    key={option}
+                    onClick={() => setFilter(option)}
+                    type="button"
+                  >
+                    {humanize(option)}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -702,7 +700,13 @@ function AdminDashboard({
             {loadState === 'empty' && (
               <div className="inline-state empty-state">
                 <strong>No satellite messages</strong>
-                <p>{filter === 'FAILED' ? 'There are no failed satellite parses in the current queue.' : 'No satellite messages were returned.'}</p>
+                <p>
+                  {filter === 'FAILED'
+                    ? 'There are no failed satellite parses in the current queue.'
+                    : filter === 'HELD'
+                      ? 'No satellite messages are held for sender limits.'
+                      : 'No satellite messages were returned.'}
+                </p>
               </div>
             )}
             {loadState === 'error' && (
@@ -728,7 +732,10 @@ function AdminDashboard({
                     <span className={`status-pill ${statusClass(message.parseStatus)}`}>{humanize(message.parseStatus)}</span>
                     <strong>{message.sender || 'Unknown sender'}</strong>
                     <span>{formatDate(message.createdAt)}</span>
-                    <p>{message.rawBody || 'No message body'}</p>
+                    <p>
+                      {message.parseStatus === 'HELD' && message.parseError ? `${describeParseError(message.parseError)} · ` : ''}
+                      {message.rawBody || 'No message body'}
+                    </p>
                   </button>
                 ))}
               </div>
@@ -781,7 +788,12 @@ function AdminDashboard({
 
                 <div className="parse-result">
                   <strong>Parse result</strong>
-                  {selectedMessage.parseError && <p className="form-error">{humanize(selectedMessage.parseError)}</p>}
+                  {selectedMessage.parseError && <p className="form-error">{describeParseError(selectedMessage.parseError)}</p>}
+                  {selectedMessage.parseStatus === 'HELD' && !selectedMessage.jobId && (
+                    <p className="muted">
+                      Held messages are not turned into jobs automatically. Review the sender's history, then create a manual job below if a new rescue is needed.
+                    </p>
+                  )}
                   {selectedMessage.parsedLocation ? (
                     <p>
                       {selectedMessage.parsedLocation.latitude.toFixed(5)}, {selectedMessage.parsedLocation.longitude.toFixed(5)}
@@ -791,7 +803,15 @@ function AdminDashboard({
                   ) : (
                     <p className="muted">No coordinates are attached to this message.</p>
                   )}
-                  {selectedMessage.jobId && <p className="linked-job">Linked job: {selectedMessage.jobId}</p>}
+                  {selectedMessage.jobId && (
+                    <p className="linked-job">
+                      Linked job: {selectedMessage.jobId}
+                      {linkedJobStatus && linkedJobStatus !== 'UNKNOWN' ? ` (${humanize(linkedJobStatus)})` : ''}{' '}
+                      <button className="text-button" onClick={() => focusJob(selectedMessage.jobId!)} type="button">
+                        Open in Jobs
+                      </button>
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -803,20 +823,34 @@ function AdminDashboard({
             <div className="panel-heading">
               <div>
                 <p className="eyebrow">Manual recovery</p>
-                <h3>Create job from failed parse</h3>
+                <h3>Create job from failed or held message</h3>
               </div>
-              <span className="panel-status">{selectedMessage?.jobId ? 'Linked' : 'Admin action'}</span>
+              <span className="panel-status">
+                {selectedMessage?.jobId ? (canRelinkSelected ? 'Linked job cancelled' : 'Linked') : 'Admin action'}
+              </span>
             </div>
 
-            {!selectedMessage && <p className="inline-state">Select a failed satellite message before creating a manual job.</p>}
-            {selectedMessage?.jobId && (
+            {!selectedMessage && <p className="inline-state">Select a failed or held satellite message before creating a manual job.</p>}
+            {selectedMessage?.jobId && !canRelinkSelected && (
               <div className="inline-state empty-state">
                 <strong>Job already created</strong>
-                <p>This satellite message is already linked to a rescue job.</p>
+                <p>
+                  {linkedJobStatus === null
+                    ? 'Checking the linked job status…'
+                    : linkedJobStatus === 'UNKNOWN'
+                      ? 'This satellite message is linked to a rescue job whose status could not be confirmed. Reload to check again.'
+                      : `This satellite message is linked to a rescue job (${humanize(linkedJobStatus)}).`}
+                </p>
+                {formError && <p className="form-error" role="alert">{formError}</p>}
               </div>
             )}
-            {selectedMessage && !selectedMessage.jobId && (
-              <form key={selectedMessage.id} onSubmit={createManualJob}>
+            {selectedMessage && canRelinkSelected && (
+              <p className="field-help warning-note">
+                The linked job was cancelled and the sender may still need help. Creating a new job relinks this message to it; the new job will wait for admin dispatch.
+              </p>
+            )}
+            {selectedMessage && (!selectedMessage.jobId || canRelinkSelected) && (
+              <form key={`${selectedMessage.id}-${selectedMessage.jobId ?? 'none'}`} onSubmit={createManualJob}>
                 <div className="field-grid">
                   <label>
                     Latitude
@@ -873,12 +907,18 @@ function AdminDashboard({
                 </label>
                 {formError && <p className="form-error" role="alert">{formError}</p>}
                 <button className="secondary-button" disabled={busy} type="submit">
-                  {busy ? 'Creating job…' : 'Create manual job'}
+                  {busy ? 'Creating job…' : selectedMessage.jobId ? 'Create new job from this message' : 'Create manual job'}
                 </button>
               </form>
             )}
           </article>
         </section>
+
+        <AdminJobsSection
+          focusRequest={jobFocus}
+          handleAccessError={handleAccessError}
+          onAwaitingCountChange={setAwaitingDispatchCount}
+        />
       </section>
     </main>
   )
@@ -919,6 +959,15 @@ function OperatorDashboard({
   const [clock, setClock] = useState(() => Date.now())
   const offerRequestInFlight = useRef(false)
   const activeJobRequestInFlight = useRef(false)
+  // Incremented whenever a job action changes the active job locally, so a poll that started
+  // before the action cannot overwrite the newer state with a stale response.
+  const activeJobRevision = useRef(0)
+  const locationRequestInFlight = useRef(false)
+  const [locationSharing, setLocationSharing] = useState<LocationSharingState>({
+    status: 'idle',
+    lastSentAt: null,
+    message: '',
+  })
 
   const expireSession = useCallback(() => {
     clearSession()
@@ -931,7 +980,8 @@ function OperatorDashboard({
       expireSession()
       return true
     }
-    if (requestError.status === 403) {
+    // An unapproved operator still has portal access; callers show the account message inline.
+    if (requestError.status === 403 && requestError.code !== 'OPERATOR_NOT_APPROVED') {
       setAccessState('unauthorized')
       return true
     }
@@ -983,12 +1033,15 @@ function OperatorDashboard({
   const pollActiveJob = useCallback(async () => {
     if (activeJobRequestInFlight.current || !navigator.onLine) return
     activeJobRequestInFlight.current = true
+    const revision = activeJobRevision.current
     try {
       const job = await apiRequest<Job>('/v1/operator/jobs/active')
+      if (revision !== activeJobRevision.current) return
       setActiveJob(job)
       setActiveJobState('ready')
       setActiveJobError('')
     } catch (requestError) {
+      if (revision !== activeJobRevision.current) return
       if (requestError instanceof ApiError && requestError.status === 404 && requestError.code === 'ACTIVE_JOB_NOT_FOUND') {
         setActiveJob(null)
         setActiveJobState('empty')
@@ -1001,6 +1054,86 @@ function OperatorDashboard({
       activeJobRequestInFlight.current = false
     }
   }, [handleAccessError])
+
+  // Single geolocation + upload path shared by the manual button and automatic job tracking.
+  const sendCurrentLocation = useCallback(async (): Promise<LocationSendResult> => {
+    if (locationRequestInFlight.current) return { outcome: 'skipped', message: '' }
+    if (!navigator.geolocation) {
+      return { outcome: 'unsupported', message: 'This browser does not support location access.' }
+    }
+    if (!navigator.onLine) {
+      return { outcome: 'error', message: 'You are offline. Reconnect before updating your dispatch location.' }
+    }
+
+    locationRequestInFlight.current = true
+    try {
+      let position: GeolocationPosition
+      try {
+        position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            maximumAge: 0,
+            timeout: 15000,
+          })
+        })
+      } catch (locationError) {
+        const geoError = locationError as GeolocationPositionError
+        if (geoError.code === geoError.PERMISSION_DENIED) {
+          return {
+            outcome: 'denied',
+            message: 'Location permission was denied. Allow location access in your browser and try again.',
+          }
+        }
+        return {
+          outcome: 'error',
+          message: geoError.code === geoError.TIMEOUT
+            ? 'Location capture timed out. Move to an area with a clearer signal and retry.'
+            : 'Your current location could not be determined. Please retry.',
+        }
+      }
+
+      try {
+        // applied=false means the server already holds a newer fix; the send still succeeded.
+        const response = await apiRequest<{ applied?: boolean } | undefined>('/v1/operator/location', {
+          method: 'PUT',
+          body: JSON.stringify({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracyMeters: position.coords.accuracy,
+            capturedAt: new Date(position.timestamp).toISOString(),
+          }),
+        })
+        return { outcome: 'sent', message: '', sentAt: Date.now(), applied: response?.applied !== false }
+      } catch (requestError) {
+        if (requestError instanceof ApiError && requestError.code === 'OPERATOR_NOT_APPROVED') {
+          return { outcome: 'error', message: OPERATOR_NOT_APPROVED_MESSAGE }
+        }
+        if (handleAccessError(requestError)) return { outcome: 'access', message: '' }
+        return { outcome: 'error', message: errorMessage(requestError) }
+      }
+    } finally {
+      locationRequestInFlight.current = false
+    }
+  }, [handleAccessError])
+
+  const refreshActiveJob = useCallback(async () => {
+    await pollActiveJob()
+  }, [pollActiveJob])
+
+  const updateActiveJob = useCallback((job: Job) => {
+    activeJobRevision.current += 1
+    setActiveJob(job)
+    setActiveJobState('ready')
+    setActiveJobError('')
+  }, [])
+
+  const closeActiveJob = useCallback(() => {
+    activeJobRevision.current += 1
+    setActiveJob(null)
+    setActiveJobState('empty')
+    setActiveJobError('')
+    void loadProfile()
+  }, [loadProfile])
 
   useEffect(() => {
     const updateOnlineState = () => setOnline(navigator.onLine)
@@ -1050,11 +1183,35 @@ function OperatorDashboard({
     }
   }, [accessState, online, pollActiveJob])
 
+  const needsClock = Boolean(offer) || Boolean(activeJob)
   useEffect(() => {
-    if (!offer) return
+    if (!needsClock) return
     const intervalId = window.setInterval(() => setClock(Date.now()), 1000)
     return () => window.clearInterval(intervalId)
-  }, [offer])
+  }, [needsClock])
+
+  const locationSharingActive = accessState === 'allowed'
+    && online
+    && locationSharing.status !== 'denied'
+    && locationSharing.status !== 'unsupported'
+    && (activeJob?.status === 'ACCEPTED' || activeJob?.status === 'EN_ROUTE')
+
+  useEffect(() => {
+    if (!locationSharingActive) return
+    let stopped = false
+    let timeoutId: number | undefined
+    const run = async () => {
+      const result = await sendCurrentLocation()
+      if (stopped) return
+      setLocationSharing((current) => locationSharingFromResult(current, result))
+      timeoutId = window.setTimeout(run, LOCATION_SHARING_INTERVAL_MS)
+    }
+    void run()
+    return () => {
+      stopped = true
+      if (timeoutId) window.clearTimeout(timeoutId)
+    }
+  }, [locationSharingActive, sendCurrentLocation])
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1205,50 +1362,27 @@ function OperatorDashboard({
   async function captureLocation() {
     setLocationState('capturing')
     setLocationMessage('')
-    if (!navigator.geolocation) {
+    const result = await sendCurrentLocation()
+    setLocationSharing((current) => locationSharingFromResult(current, result))
+    if (result.outcome === 'sent') {
+      setLocationState('saved')
+      setLocationMessage(result.applied
+        ? 'Current dispatch location saved. Exact coordinates are not displayed or stored by this portal.'
+        : 'Location sent. TrailRescue already had a more recent location for you, so no change was needed.')
+      await loadProfile()
+    } else if (result.outcome === 'access') {
+      setLocationState('idle')
+    } else if (result.outcome === 'skipped') {
+      setLocationState('idle')
+      setLocationMessage('A location update is already in progress. Try again in a moment.')
+    } else {
       setLocationState('error')
-      setLocationMessage('This browser does not support location access.')
-      return
+      setLocationMessage(result.message)
     }
-    if (!navigator.onLine) {
-      setLocationState('error')
-      setLocationMessage('You are offline. Reconnect before updating your dispatch location.')
-      return
-    }
+  }
 
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          await apiRequest('/v1/operator/location', {
-            method: 'PUT',
-            body: JSON.stringify({
-              latitude: position.coords.latitude,
-              longitude: position.coords.longitude,
-              accuracyMeters: position.coords.accuracy,
-              capturedAt: new Date(position.timestamp).toISOString(),
-            }),
-          })
-          setLocationState('saved')
-          setLocationMessage('Current dispatch location saved. Exact coordinates are not displayed or stored by this portal.')
-          await loadProfile()
-        } catch (requestError) {
-          if (!handleAccessError(requestError)) {
-            setLocationState('error')
-            setLocationMessage(errorMessage(requestError))
-          }
-        }
-      },
-      (locationError) => {
-        const message = locationError.code === locationError.PERMISSION_DENIED
-          ? 'Location permission was denied. Allow location access in your browser and try again.'
-          : locationError.code === locationError.TIMEOUT
-            ? 'Location capture timed out. Move to an area with a clearer signal and retry.'
-            : 'Your current location could not be determined. Please retry.'
-        setLocationState('error')
-        setLocationMessage(message)
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    )
+  function resumeLocationSharing() {
+    setLocationSharing((current) => ({ ...current, status: 'idle', message: '' }))
   }
 
   async function acceptOffer() {
@@ -1261,6 +1395,7 @@ function OperatorDashboard({
       })
       setOffer(null)
       setOfferState('empty')
+      activeJobRevision.current += 1
       setActiveJob(accepted.job)
       setActiveJobState('ready')
       await loadProfile()
@@ -1270,6 +1405,12 @@ function OperatorDashboard({
         setOfferState('empty')
         setOfferActionError('This offer is no longer available. Dispatch may send another offer.')
         void pollOffer()
+      } else if (requestError instanceof ApiError && requestError.code === 'CONCURRENT_UPDATE') {
+        setOfferActionError(CONCURRENT_UPDATE_MESSAGE)
+        void pollOffer()
+        void pollActiveJob()
+      } else if (requestError instanceof ApiError && requestError.code === 'OPERATOR_NOT_APPROVED') {
+        setOfferActionError(OPERATOR_NOT_APPROVED_MESSAGE)
       } else if (!handleAccessError(requestError)) {
         setOfferActionError(`${errorMessage(requestError)} You can retry while the offer remains active.`)
       }
@@ -1298,6 +1439,11 @@ function OperatorDashboard({
         setOfferState('empty')
         setOfferActionError('This offer expired or was reassigned before the decline was recorded.')
         void pollOffer()
+      } else if (requestError instanceof ApiError && requestError.code === 'CONCURRENT_UPDATE') {
+        setOfferActionError(CONCURRENT_UPDATE_MESSAGE)
+        void pollOffer()
+      } else if (requestError instanceof ApiError && requestError.code === 'OPERATOR_NOT_APPROVED') {
+        setOfferActionError(OPERATOR_NOT_APPROVED_MESSAGE)
       } else if (!handleAccessError(requestError)) {
         setOfferActionError(`${errorMessage(requestError)} You can retry while the offer remains active.`)
       }
@@ -1537,30 +1683,20 @@ function OperatorDashboard({
             })()}
           </article>
 
-          <article className="form-panel dispatch-panel" id="active-job">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">Assigned recovery</p>
-                <h3>Active job</h3>
-              </div>
-              {activeJob && <span className="status-pill approved">{humanize(activeJob.status)}</span>}
-            </div>
-            {activeJobError && (
-              <div className="inline-state error-state" role="alert">
-                <p>{activeJobError}</p>
-                <button className="text-button" onClick={() => void pollActiveJob()} type="button">Retry now</button>
-              </div>
-            )}
-            {activeJobState === 'loading' && <p className="inline-state" role="status">Loading active job…</p>}
-            {activeJobState === 'empty' && !activeJob && (
-              <div className="inline-state empty-state">
-                <strong>No active job</strong>
-                <p>Accepted recovery details and rider contact information will appear here.</p>
-                <button className="text-button" onClick={() => void pollActiveJob()} type="button">Check again</button>
-              </div>
-            )}
-            {activeJob && <JobDetails job={activeJob} accepted />}
-          </article>
+          <ActiveJobPanel
+            clock={clock}
+            handleAccessError={handleAccessError}
+            job={activeJob}
+            loadError={activeJobError}
+            loadState={activeJobState}
+            locationSharing={locationSharing}
+            locationSharingActive={locationSharingActive}
+            onJobClosed={closeActiveJob}
+            onJobUpdated={updateActiveJob}
+            onResumeLocationSharing={resumeLocationSharing}
+            onRetryLoad={refreshActiveJob}
+            online={online}
+          />
         </section>
 
         <section className="coverage-grid" id="coverage">
